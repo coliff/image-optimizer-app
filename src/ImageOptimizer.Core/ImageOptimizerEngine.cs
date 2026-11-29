@@ -92,6 +92,7 @@ public sealed class ImageOptimizerEngine
     var workDirectory = Path.Combine(_workRoot, Guid.NewGuid().ToString("N"));
     string? staging = null;
     string? pendingRecord = null;
+    var swapStarted = false;
     try
     {
       Directory.CreateDirectory(workDirectory);
@@ -155,9 +156,10 @@ public sealed class ImageOptimizerEngine
       // Noted down first, so a staging copy left by a crash or a kill from Task Manager can be found and removed.
       pendingRecord = RecordPending(staging);
       File.Copy(winner.Path, staging);
-      var stagingPath = staging;
-      await RetryWhileLockedAsync(() => File.Replace(stagingPath, path, destinationBackupFileName: null, ignoreMetadataErrors: true),
-          cancellationToken).ConfigureAwait(false);
+      // From here on the staging copy is complete, so it may be the one to keep if the swap is cut short.
+      MarkReady(pendingRecord, staging);
+      swapStarted = true;
+      await SwapAsync(staging, path, cancellationToken).ConfigureAwait(false);
       staging = null;
 
       // The smaller file is in place now, so nothing after this may report the file as failed. Antivirus,
@@ -188,9 +190,8 @@ public sealed class ImageOptimizerEngine
     }
     finally
     {
-      TryDelete(staging);
-      // Keep the note while a staging copy that couldn't be deleted is still there, so a later start removes it.
-      if (staging is null || !File.Exists(staging))
+      // Keep the note while a staging copy that couldn't be dealt with is still there, so a later start handles it.
+      if (staging is null || TryDiscardStaging(staging, path, mayRestore: swapStarted))
         TryDelete(pendingRecord);
       try
       {
@@ -241,12 +242,88 @@ public sealed class ImageOptimizerEngine
     _ => false,
   };
 
+  /// <summary>
+  /// Puts the staging copy in place of the original. Windows can stop part way, after the original is already gone
+  /// but before the staging copy has taken its name (antivirus scanning the new copy can cause this). The staging
+  /// copy is then the only copy left, so the swap is finished by moving it into place rather than giving up.
+  /// </summary>
+  internal static async Task SwapAsync(string staging, string path, CancellationToken cancellationToken)
+  {
+    try
+    {
+      await RetryWhileLockedAsync(() => File.Replace(staging, path, destinationBackupFileName: null, ignoreMetadataErrors: true),
+          cancellationToken).ConfigureAwait(false);
+    }
+    catch (IOException ex) when (IsSwapCutShort(ex) && !File.Exists(path) && File.Exists(staging))
+    {
+      await RetryWhileLockedAsync(() => File.Move(staging, path, overwrite: false), CancellationToken.None).ConfigureAwait(false);
+    }
+  }
+
+  /// <summary>True when File.Replace stopped after it had already removed or renamed the original.</summary>
+  internal static bool IsSwapCutShort(IOException ex) => (uint)ex.HResult >> 16 == 0x8007 && (ex.HResult & 0xFFFF) switch
+  {
+    1176 => true,  // ERROR_UNABLE_TO_MOVE_REPLACEMENT: the original is gone, the replacement keeps its own name
+    1177 => true,  // ERROR_UNABLE_TO_MOVE_REPLACEMENT_2: the original was moved aside, the replacement keeps its own name
+    _ => false,
+  };
+
+  /// <summary>
+  /// Removes a staging copy that's no longer needed. If the original image is missing after a swap was started, the
+  /// staging copy is the only copy of the image left, so it's moved into the original's place instead of deleted.
+  /// It never replaces a file that's there. False while the staging copy is still there.
+  /// </summary>
+  internal static bool TryDiscardStaging(string staging, string original, bool mayRestore)
+  {
+    try
+    {
+      if (!File.Exists(staging))
+        return true;
+      if (mayRestore && !File.Exists(original))
+        File.Move(staging, original, overwrite: false);
+      else
+        File.Delete(staging);
+      return true;
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+      return false;
+    }
+  }
+
+  /// <summary>The image a staging copy was made for: <c>photo.imageoptimizer-1a2b3c4d.jpg</c> belongs to <c>photo.jpg</c>.</summary>
+  internal static string? OriginalPathFor(string staging)
+  {
+    var name = Path.GetFileNameWithoutExtension(staging);
+    var marker = name.LastIndexOf(StagingMarker, StringComparison.OrdinalIgnoreCase);
+    if (marker <= 0 || name.Length != marker + StagingMarker.Length + StagingIdLength)
+      return null;
+    return Path.Combine(Path.GetDirectoryName(staging)!, name[..marker] + Path.GetExtension(staging));
+  }
+
   private const string StagingMarker = ".imageoptimizer-";
+  private const int StagingIdLength = 8;
+  // Written on the note's second line once the staging copy is complete, so only a whole copy is ever put back.
+  private const string ReadyMarker = "ready";
   private const string PendingFolder = "pending";
 
   /// <summary>True when a file takes a lot of memory and every core, so only one of them runs at a time.</summary>
   internal static bool IsHeavy(ImageFormat format, OptimizerSettings settings) =>
       settings.MaximumCompression && format is ImageFormat.Avif or ImageFormat.JpegXl;
+
+  private static void MarkReady(string? record, string staging)
+  {
+    if (record is null)
+      return;
+    try
+    {
+      File.WriteAllText(record, staging + "\n" + ReadyMarker);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+      // Without the mark a later start only ever deletes the copy, as before.
+    }
+  }
 
   private string? RecordPending(string staging)
   {
@@ -287,12 +364,14 @@ public sealed class ImageOptimizerEngine
         {
           if (File.GetLastWriteTimeUtc(record) > stagingCutoff)
             continue;
-          var staging = ReadRecord(record);
+          var (staging, ready) = ReadRecord(record);
           // Only ever a staging copy, never an image of the user's, whatever the note says.
-          var valid = staging is not null && IsStagingFile(staging) && Path.IsPathFullyQualified(staging);
-          if (valid)
-            TryDelete(staging);
-          if (!valid || !File.Exists(staging))
+          var original = staging is not null && IsStagingFile(staging) && Path.IsPathFullyQualified(staging)
+              ? OriginalPathFor(staging)
+              : null;
+          // A swap that was cut short (the app closed or crashed in the middle of it) can leave the staging copy as
+          // the only copy of the image. A complete one is put back in the original's place rather than deleted.
+          if (original is null || TryDiscardStaging(staging!, original, mayRestore: ready))
             TryDelete(record);
         }
       }
@@ -315,16 +394,17 @@ public sealed class ImageOptimizerEngine
     }
   }
 
-  private static string? ReadRecord(string record)
+  /// <summary>The staging copy a note is about, and whether that copy was complete.</summary>
+  private static (string? Staging, bool Ready) ReadRecord(string record)
   {
     try
     {
-      var text = File.ReadAllText(record).Trim();
-      return text.Length > 0 ? text : null;
+      var lines = File.ReadAllText(record).Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+      return lines.Length == 0 ? (null, false) : (lines[0], lines.Length > 1 && lines[1] == ReadyMarker);
     }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
     {
-      return null;
+      return (null, false);
     }
   }
 
@@ -336,7 +416,7 @@ public sealed class ImageOptimizerEngine
   internal static string StagingPath(FileInfo original) =>
       Path.Combine(
           original.DirectoryName!,
-          $"{Path.GetFileNameWithoutExtension(original.Name)}{StagingMarker}{Guid.NewGuid().ToString("N")[..8]}{original.Extension}");
+          $"{Path.GetFileNameWithoutExtension(original.Name)}{StagingMarker}{Guid.NewGuid().ToString("N")[..StagingIdLength]}{original.Extension}");
 
   /// <summary>True for a staging copy left behind if the app was closed mid-swap, so it isn't optimized as an image.</summary>
   public static bool IsStagingFile(string path) =>

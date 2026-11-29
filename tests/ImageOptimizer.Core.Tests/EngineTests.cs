@@ -269,6 +269,95 @@ public class EngineTests : IDisposable
   }
 
   [Fact]
+  public void A_complete_staging_copy_is_put_back_when_a_cut_short_swap_left_no_original()
+  {
+    var workRoot = Path.Combine(_files.Directory, "work");
+    var engine = Engine(ctx => new([]));
+    var old = DateTime.UtcNow.AddDays(-2);
+    var pending = Directory.CreateDirectory(Path.Combine(workRoot, "pending")).FullName;
+
+    // The swap was cut short after the original was removed: the staging copy is the only copy left.
+    var lost = new FileInfo(Path.Combine(_files.Directory, "lost.png"));
+    var complete = ImageOptimizerEngine.StagingPath(lost);
+    File.WriteAllText(complete, "optimized");
+    var completeRecord = Path.Combine(pending, "a.txt");
+    File.WriteAllText(completeRecord, complete + "\nready");
+    File.SetLastWriteTimeUtc(completeRecord, old);
+
+    // A copy that was still being written is never put back, even when the original is missing.
+    var gone = new FileInfo(Path.Combine(_files.Directory, "gone.png"));
+    var partial = ImageOptimizerEngine.StagingPath(gone);
+    File.WriteAllText(partial, "half-written");
+    var partialRecord = Path.Combine(pending, "b.txt");
+    File.WriteAllText(partialRecord, partial);
+    File.SetLastWriteTimeUtc(partialRecord, old);
+
+    // A complete copy whose original is still there is only a leftover.
+    var kept = new FileInfo(_files.CopyFixture("unoptimized.png"));
+    var keptBytes = File.ReadAllBytes(kept.FullName);
+    var leftover = ImageOptimizerEngine.StagingPath(kept);
+    File.WriteAllText(leftover, "optimized");
+    var leftoverRecord = Path.Combine(pending, "c.txt");
+    File.WriteAllText(leftoverRecord, leftover + "\nready");
+    File.SetLastWriteTimeUtc(leftoverRecord, old);
+
+    engine.CleanUpLeftovers(TimeSpan.FromDays(1));
+
+    Assert.Equal("optimized", File.ReadAllText(lost.FullName));
+    Assert.False(File.Exists(complete));
+    Assert.False(File.Exists(partial));
+    Assert.False(File.Exists(gone.FullName));
+    Assert.Equal(keptBytes, File.ReadAllBytes(kept.FullName));
+    Assert.False(File.Exists(leftover));
+    Assert.Empty(Directory.GetFiles(pending));
+  }
+
+  [Fact]
+  public void Discarding_a_staging_copy_restores_a_missing_original_but_never_overwrites_one()
+  {
+    var missing = new FileInfo(Path.Combine(_files.Directory, "missing.png"));
+    var restored = ImageOptimizerEngine.StagingPath(missing);
+    File.WriteAllText(restored, "optimized");
+    Assert.True(ImageOptimizerEngine.TryDiscardStaging(restored, missing.FullName, mayRestore: true));
+    Assert.Equal("optimized", File.ReadAllText(missing.FullName));
+    Assert.False(File.Exists(restored));
+
+    var present = new FileInfo(_files.CopyFixture("unoptimized.png"));
+    var bytes = File.ReadAllBytes(present.FullName);
+    var deleted = ImageOptimizerEngine.StagingPath(present);
+    File.WriteAllText(deleted, "optimized");
+    Assert.True(ImageOptimizerEngine.TryDiscardStaging(deleted, present.FullName, mayRestore: true));
+    Assert.Equal(bytes, File.ReadAllBytes(present.FullName));
+    Assert.False(File.Exists(deleted));
+
+    // Before the swap started, a missing original was removed by someone else, so it isn't brought back.
+    var removed = new FileInfo(Path.Combine(_files.Directory, "removed.png"));
+    var notStarted = ImageOptimizerEngine.StagingPath(removed);
+    File.WriteAllText(notStarted, "optimized");
+    Assert.True(ImageOptimizerEngine.TryDiscardStaging(notStarted, removed.FullName, mayRestore: false));
+    Assert.False(File.Exists(removed.FullName));
+    Assert.False(File.Exists(notStarted));
+  }
+
+  [Fact]
+  public void A_staging_copy_names_its_original()
+  {
+    var original = new FileInfo(Path.Combine(_files.Directory, "my.photo.JPG"));
+
+    Assert.Equal(original.FullName, ImageOptimizerEngine.OriginalPathFor(ImageOptimizerEngine.StagingPath(original)));
+    Assert.Null(ImageOptimizerEngine.OriginalPathFor(original.FullName));
+    Assert.Null(ImageOptimizerEngine.OriginalPathFor(Path.Combine(_files.Directory, ".imageoptimizer-1a2b3c4d.png")));
+  }
+
+  [Theory]
+  [InlineData(1176, true)]   // ERROR_UNABLE_TO_MOVE_REPLACEMENT
+  [InlineData(1177, true)]   // ERROR_UNABLE_TO_MOVE_REPLACEMENT_2
+  [InlineData(1175, false)]  // ERROR_UNABLE_TO_REMOVE_REPLACED: the original is untouched
+  [InlineData(32, false)]    // ERROR_SHARING_VIOLATION
+  public void Only_a_swap_that_already_removed_the_original_counts_as_cut_short(int error, bool cutShort) =>
+      Assert.Equal(cutShort, ImageOptimizerEngine.IsSwapCutShort(new IOException("x", unchecked((int)0x80070000) | error)));
+
+  [Fact]
   public async Task Optimizing_leaves_no_staging_notes_behind()
   {
     var path = _files.CopyFixture("unoptimized.png");
