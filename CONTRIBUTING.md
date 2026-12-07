@@ -10,7 +10,8 @@ dotnet publish src/ImageOptimizer.App -c Release -r win-x64 --self-contained tru
 ./scripts/pack-msix.ps1 -Version 1.2.3 -Register  # optional: packs and installs it (needs Developer Mode)
 ```
 
-Every push is built and tested on Windows by GitHub Actions, and the ready-to-run app and its Store package
+Every pull request and every push to `main` is built and tested on Windows by GitHub Actions (changes to only
+the docs site or Markdown files skip it), and the ready-to-run app and its Store package
 are attached to the workflow run as the `ImageOptimizer-win-x64` and `ImageOptimizer-msix` artifacts.
 
 The File Explorer entry (`src/ImageOptimizer.ShellMenu`) is a small C++ COM DLL that only works inside the
