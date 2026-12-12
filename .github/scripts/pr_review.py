@@ -8,9 +8,8 @@ import time
 import urllib.error
 import urllib.request
 
-HUNK_RE = re.compile(
-    r"^@@ -\d+(?:,(?P<old>\d+))? \+(?P<start>\d+)(?:,(?P<new>\d+))? @@"
-)
+HUNK_PATTERN = r"^@@ -\d+(?:,(?P<old>\d+))? \+(?P<start>\d+)(?:,(?P<new>\d+))? @@"
+HUNK_RE = re.compile(HUNK_PATTERN)
 DIFF_GIT_RE = re.compile(r"^diff --git a/(.*) b/(.*)$")
 META_PREFIXES = (
     "new file mode",
@@ -55,8 +54,8 @@ SYSTEM_PROMPT = (
     "You are a senior code reviewer. Inspect the annotated git diff where [LN] "
     "marks the exact line number in the new file (RIGHT side of the diff). "
     "Lockfiles, generated files, and trailing-whitespace-only changes have "
-    "already been filtered out. Metadata lines such as \"rename from\" or "
-    "\"deleted file mode\" describe file-level changes. "
+    'already been filtered out. Metadata lines such as "rename from" or '
+    '"deleted file mode" describe file-level changes. '
     "Return ONLY valid JSON matching this schema with no markdown fences:\n"
     '{"verdict":"clean or issues","summary":"short overall summary","comments":'
     '[{"path":"file/path","line":12,"body":"what is wrong and why it matters",'
@@ -102,63 +101,70 @@ def new_entry(path: str) -> dict:
     return {"path": path, "hunks": [], "meta": [], "binary": False}
 
 
+def read_hunk_body(lines: list[str], start: int, hunk: dict) -> int:
+    """Append a hunk's body lines to it and return the index after them.
+
+    The body is read by the line counts in the hunk header, so a removed
+    line such as "-- x" (shown as "--- x") is never read as a file header.
+    """
+    old_left, new_left = hunk["old_len"], hunk["new_len"]
+    i = start
+    while i < len(lines):
+        diff_line = lines[i]
+        if old_left <= 0 and new_left <= 0 and not diff_line.startswith("\\"):
+            break
+        i += 1
+        hunk["lines"].append(diff_line)
+        if diff_line.startswith("\\"):
+            continue
+        if not diff_line.startswith("+"):
+            old_left -= 1
+        if not diff_line.startswith("-"):
+            new_left -= 1
+    return i
+
+
+def note_file_line(entry: dict, diff_line: str) -> None:
+    """Record a file header line outside any hunk on its diff entry."""
+    if diff_line.startswith("+++ b/"):
+        entry["path"] = diff_line[6:].strip()
+    elif diff_line.startswith(META_PREFIXES):
+        entry["meta"].append(diff_line)
+        if diff_line.startswith(BINARY_PREFIXES):
+            entry["binary"] = True
+
+
 def split_file_entries(diff_text: str) -> list[dict]:
     """Split a unified diff into one entry per file.
 
-    Hunk bodies are consumed by the line counts in their headers, so a
-    removed line such as "-- x" (shown as "--- x") is never read as a file
-    header. Each entry keeps its hunks, plus the metadata lines for deleted,
-    added, renamed, copied, mode-changed and binary files.
+    Each entry keeps its hunks, plus the metadata lines for deleted, added,
+    renamed, copied, mode-changed and binary files.
     """
+    lines = diff_text.splitlines()
     entries: list[dict] = []
-    entry: dict | None = None
-    hunk: dict | None = None
-    old_left = new_left = 0
-
-    for diff_line in diff_text.splitlines():
-        if hunk is not None and (old_left > 0 or new_left > 0):
-            hunk["lines"].append(diff_line)
-            if diff_line.startswith("\\"):
-                continue
-            if diff_line.startswith("-"):
-                old_left -= 1
-            elif diff_line.startswith("+"):
-                new_left -= 1
-            else:
-                old_left -= 1
-                new_left -= 1
-            continue
-        if hunk is not None and diff_line.startswith("\\"):
-            hunk["lines"].append(diff_line)
-            continue
-
-        hunk = None
+    i = 0
+    while i < len(lines):
+        diff_line = lines[i]
+        i += 1
         m = DIFF_GIT_RE.match(diff_line)
         if m:
-            entry = new_entry(m.group(2))
-            entries.append(entry)
+            entries.append(new_entry(m.group(2)))
             continue
-        if entry is None:
-            continue
-        if diff_line.startswith("+++ "):
-            target = diff_line[4:].strip()
-            if target.startswith("b/"):
-                entry["path"] = target[2:]
-            continue
-        if diff_line.startswith("--- "):
+        if not entries:
             continue
         h = HUNK_RE.match(diff_line)
         if h:
-            old_left = int(h["old"]) if h["old"] is not None else 1
-            new_left = int(h["new"]) if h["new"] is not None else 1
-            hunk = {"header": diff_line, "start_new": int(h["start"]), "lines": []}
-            entry["hunks"].append(hunk)
-            continue
-        if diff_line.startswith(META_PREFIXES):
-            entry["meta"].append(diff_line)
-            if diff_line.startswith(BINARY_PREFIXES):
-                entry["binary"] = True
-
+            hunk = {
+                "header": diff_line,
+                "start_new": int(h["start"]),
+                "old_len": int(h["old"]) if h["old"] is not None else 1,
+                "new_len": int(h["new"]) if h["new"] is not None else 1,
+                "lines": [],
+            }
+            entries[-1]["hunks"].append(hunk)
+            i = read_hunk_body(lines, i, hunk)
+        else:
+            note_file_line(entries[-1], diff_line)
     return entries
 
 
@@ -711,6 +717,16 @@ def not_reviewed(existing: dict | None, reason: str) -> None:
         update_approval(False)
 
 
+def binary_note(binary_files: list[str]) -> str:
+    """Explain in the summary that binary files block an automatic approval."""
+    if not binary_files:
+        return ""
+    listed = ", ".join(f"`{path}`" for path in binary_files[:10])
+    more = f" and {len(binary_files) - 10} more" if len(binary_files) > 10 else ""
+    note = f"\n\n> Binary files can't be reviewed: {listed}{more}."
+    return note + " This PR will not be auto-approved."
+
+
 def main() -> None:
     """Review the PR diff and post the result."""
     api_key = os.environ.get("OLLAMA_API_KEY", "").strip()
@@ -746,20 +762,28 @@ def main() -> None:
         not_reviewed(existing, "the Ollama request failed (see the workflow log).")
         raise
     findings = build_findings(parsed, valid_lines_by_file)
-    post_review(existing, parsed, findings, truncated, binary_files, model)
+    gaps = binary_note(binary_files)
+    if truncated:
+        gaps += (
+            f"\n\n> The diff was longer than {MAX_DIFF_CHARS:,} characters, so only "
+            "the first part was reviewed. This PR will not be auto-approved."
+        )
+    post_review(existing, parsed, findings, gaps, model)
 
 
 def post_review(
     existing: dict | None,
     parsed: dict,
     findings: list[dict],
-    truncated: bool,
-    binary_files: list[str],
+    gaps: str,
     model: str,
 ) -> None:
-    """Post the review comment and approve the PR when the review is clean."""
-    # A truncated diff or a binary file was only partly reviewed, so it is never clean.
-    clean = is_clean_review(parsed, findings) and not truncated and not binary_files
+    """Post the review comment and approve the PR when the review is clean.
+
+    gaps notes what the model could not see (a truncated diff or binary
+    files); a review with gaps is never clean.
+    """
+    clean = is_clean_review(parsed, findings) and not gaps
     summary = str(parsed.get("summary", DEFAULT_SUMMARY)).strip() or DEFAULT_SUMMARY
     summary = no_mentions(summary)
     if parsed.get("unparsed"):
@@ -767,18 +791,7 @@ def post_review(
             "The model's reply wasn't valid JSON, so it's shown as-is:\n\n"
             f"~~~\n{summary}\n~~~"
         )
-    if truncated:
-        summary += (
-            f"\n\n> The diff was longer than {MAX_DIFF_CHARS:,} characters, so only "
-            "the first part was reviewed. This PR will not be auto-approved."
-        )
-    if binary_files:
-        listed = ", ".join(f"`{path}`" for path in binary_files[:10])
-        more = f" and {len(binary_files) - 10} more" if len(binary_files) > 10 else ""
-        summary += (
-            f"\n\n> Binary files can't be reviewed: {listed}{more}. "
-            "This PR will not be auto-approved."
-        )
+    summary += gaps
 
     previous = decode_state((existing or {}).get("body") or "")
     resolved = find_resolved(previous, findings)
