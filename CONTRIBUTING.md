@@ -33,6 +33,11 @@ Bump `<Version>` in `Directory.Build.props`, then open **Actions > Publish > Run
 (`ImageOptimizer-X.Y.Z-x64.msix`, made by `scripts/pack-msix.ps1`) and attaches it to a GitHub Release.
 Pushing a `vX.Y.Z` tag yourself does the same.
 
-Then, in [Partner Center](https://partner.microsoft.com/dashboard/apps-and-games/overview), start a new submission
-for Image Optimizer, upload the `.msix` under **Packages** and submit it. The Store signs it, and once it passes
-certification everyone's copy updates itself.
+Finally it submits the `.msix` to the Microsoft Store with the
+[Microsoft Store Developer CLI](https://github.com/microsoft/msstore-cli) (`msstore publish`), replacing the
+previous package. The Store signs it, and once it passes certification everyone's copy updates itself.
+
+The submission needs four repository secrets from Partner Center: `PARTNER_CENTER_TENANT_ID`,
+`PARTNER_CENTER_SELLER_ID`, `PARTNER_CENTER_CLIENT_ID` and `PARTNER_CENTER_CLIENT_SECRET`. If any is missing, the
+workflow skips that step with a warning, and you can upload the release's `.msix` in
+[Partner Center](https://partner.microsoft.com/dashboard/apps-and-games/overview) yourself.
