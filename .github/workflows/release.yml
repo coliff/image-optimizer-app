@@ -29,6 +29,8 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -127,42 +129,15 @@ jobs:
           gh release edit $env:TAG --repo $env:GITHUB_REPOSITORY --draft=false
           if ($LASTEXITCODE -ne 0) { throw "Couldn't publish the GitHub Release" }
 
-      - name: Check the Microsoft Store secrets
-        id: store
-        shell: pwsh
-        env:
-          PARTNER_CENTER_TENANT_ID: ${{ secrets.PARTNER_CENTER_TENANT_ID }}
-          PARTNER_CENTER_SELLER_ID: ${{ secrets.PARTNER_CENTER_SELLER_ID }}
-          PARTNER_CENTER_CLIENT_ID: ${{ secrets.PARTNER_CENTER_CLIENT_ID }}
-          PARTNER_CENTER_CLIENT_SECRET: ${{ secrets.PARTNER_CENTER_CLIENT_SECRET }}
-        run: |
-          $names = 'PARTNER_CENTER_TENANT_ID', 'PARTNER_CENTER_SELLER_ID', 'PARTNER_CENTER_CLIENT_ID', 'PARTNER_CENTER_CLIENT_SECRET'
-          $missing = $names | Where-Object { -not [Environment]::GetEnvironmentVariable($_) }
-          if ($missing) {
-            "::warning::Skipped the Microsoft Store submission because these secrets aren't set: $($missing -join ', '). Upload the release's .msix in Partner Center instead."
-            "submit=false" >> $env:GITHUB_OUTPUT
-          } else {
-            "submit=true" >> $env:GITHUB_OUTPUT
-          }
-
-      - uses: microsoft/microsoft-store-apppublisher@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0 # v1.4
-        if: steps.store.outputs.submit == 'true'
-        with:
-          version: v0.4.5
-
-      - name: Submit to the Microsoft Store
-        if: steps.store.outputs.submit == 'true'
-        shell: pwsh
-        env:
-          PARTNER_CENTER_TENANT_ID: ${{ secrets.PARTNER_CENTER_TENANT_ID }}
-          PARTNER_CENTER_SELLER_ID: ${{ secrets.PARTNER_CENTER_SELLER_ID }}
-          PARTNER_CENTER_CLIENT_ID: ${{ secrets.PARTNER_CENTER_CLIENT_ID }}
-          PARTNER_CENTER_CLIENT_SECRET: ${{ secrets.PARTNER_CENTER_CLIENT_SECRET }}
-          STORE_APP_ID: 9PG9RCDCGP9X
-        run: |
-          msstore reconfigure --tenantId $env:PARTNER_CENTER_TENANT_ID --sellerId $env:PARTNER_CENTER_SELLER_ID `
-            --clientId $env:PARTNER_CENTER_CLIENT_ID --clientSecret $env:PARTNER_CENTER_CLIENT_SECRET
-          if ($LASTEXITCODE -ne 0) { throw "Couldn't sign in to Partner Center" }
-          $package = (Get-ChildItem msix -Filter *.msix).FullName
-          msstore publish $package --appId $env:STORE_APP_ID --replacePackages
-          if ($LASTEXITCODE -ne 0) { throw "Couldn't submit $package to the Microsoft Store" }
+  store:
+    needs: release
+    permissions:
+      contents: read
+    uses: ./.github/workflows/store.yml
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+    secrets:
+      PARTNER_CENTER_TENANT_ID: ${{ secrets.PARTNER_CENTER_TENANT_ID }}
+      PARTNER_CENTER_SELLER_ID: ${{ secrets.PARTNER_CENTER_SELLER_ID }}
+      PARTNER_CENTER_CLIENT_ID: ${{ secrets.PARTNER_CENTER_CLIENT_ID }}
+      PARTNER_CENTER_CLIENT_SECRET: ${{ secrets.PARTNER_CENTER_CLIENT_SECRET }}

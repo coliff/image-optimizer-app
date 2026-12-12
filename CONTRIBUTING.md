@@ -41,3 +41,6 @@ The submission needs four repository secrets from Partner Center: `PARTNER_CENTE
 `PARTNER_CENTER_SELLER_ID`, `PARTNER_CENTER_CLIENT_ID` and `PARTNER_CENTER_CLIENT_SECRET`. If any is missing, the
 workflow skips that step with a warning, and you can upload the release's `.msix` in
 [Partner Center](https://partner.microsoft.com/dashboard/apps-and-games/overview) yourself.
+
+To submit an existing release again without rebuilding it, open **Actions > Submit to the Microsoft Store > Run
+workflow** and type its tag, like `v1.0.2`.
