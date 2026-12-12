@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.0.2 - 2026-12-12
 
 - Adding a large folder no longer freezes the window. Folders are searched in the background, images appear in
   the list as they're found and start optimizing straight away, and the footer shows how many have been found so far.
