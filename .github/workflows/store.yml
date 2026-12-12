@@ -78,7 +78,7 @@ jobs:
           $package = (Get-ChildItem msix -Filter *.msix | Select-Object -First 1).FullName
           if (-not $package) { throw "The $tag release has no .msix" }
           msstore reconfigure --tenantId $env:PARTNER_CENTER_TENANT_ID --sellerId $env:PARTNER_CENTER_SELLER_ID `
-            --clientId $env:PARTNER_CENTER_CLIENT_ID --clientSecret $env:PARTNER_CENTER_CLIENT_SECRET
+            --clientId $env:PARTNER_CENTER_CLIENT_ID --clientSecret $env:PARTNER_CENTER_CLIENT_SECRET --verbose
           if ($LASTEXITCODE -ne 0) { throw "Couldn't sign in to Partner Center" }
           msstore publish $package --appId $env:STORE_APP_ID --replacePackages
           if ($LASTEXITCODE -ne 0) { throw "Couldn't submit $package to the Microsoft Store" }
