@@ -167,6 +167,7 @@ public class PropertyTests
     using var files = new TestFiles();
     var extension = ImageFormats.Detect(image.Data) == ImageFormat.Unknown ? ".svg" : ".img";
     var path = files.Write("image" + extension, image.Data);
+    var uncheckedAllowed = ImageOptimizerEngine.MayReplaceUnchecked(ImageFormats.Detect(path));
     var written = new Dictionary<string, FakeCandidate>();
     var optimizers = Enum.GetValues<ImageFormat>().Where(f => f != ImageFormat.Unknown).Select(f => new FakeOptimizer(f, candidates, written));
     var engine = new ImageOptimizerEngine(optimizers, new FakeVerifier(written), Path.Combine(files.Directory, "work"));
@@ -177,7 +178,9 @@ public class PropertyTests
     var winner = candidates
         .Select((c, i) => (Candidate: c, Index: i))
         .Where(c => c.Candidate.Size > 0 && c.Candidate.Size < image.Data.Length)
-        .Where(c => c.Candidate.PixelDataUntouched || c.Candidate.Verdict != VerificationResult.Different)
+        .Where(c => c.Candidate.PixelDataUntouched
+            || c.Candidate.Verdict == VerificationResult.Identical
+            || (c.Candidate.Verdict == VerificationResult.NotSupported && uncheckedAllowed))
         .OrderBy(c => c.Candidate.Size)
         .Select(c => ((FakeCandidate, int)?)c)
         .FirstOrDefault();
