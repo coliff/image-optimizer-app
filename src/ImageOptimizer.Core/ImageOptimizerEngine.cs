@@ -125,13 +125,24 @@ public sealed class ImageOptimizerEngine
 
       Candidate? winner = null;
       var rejected = false;
+      var unverified = false;
       foreach (var (candidate, _) in ordered)
       {
-        if (!candidate.PixelDataUntouched &&
-            await _verifier.VerifyAsync(format, input, candidate.Path, workDirectory, cancellationToken).ConfigureAwait(false) == VerificationResult.Different)
+        if (!candidate.PixelDataUntouched)
         {
-          rejected = true;
-          continue;
+          var check = await _verifier.VerifyAsync(format, input, candidate.Path, workDirectory, cancellationToken).ConfigureAwait(false);
+          if (check == VerificationResult.Different)
+          {
+            rejected = true;
+            continue;
+          }
+          // Nothing could compare the pixels (no checker for the format, or Windows can't read the original), so
+          // there's no proof the image still looks the same. It's never put in place unchecked.
+          if (check == VerificationResult.NotSupported && !MayReplaceUnchecked(format))
+          {
+            unverified = true;
+            continue;
+          }
         }
         winner = candidate;
         break;
@@ -139,8 +150,10 @@ public sealed class ImageOptimizerEngine
 
       if (winner is null)
       {
-        return rejected
-            ? Result(OptimizationStatus.Failed, Strings.PixelsDiffer)
+        if (rejected)
+          return Result(OptimizationStatus.Failed, Strings.PixelsDiffer);
+        return unverified
+            ? Result(OptimizationStatus.Skipped, Strings.CouldNotVerify)
             : Result(OptimizationStatus.AlreadyOptimized);
       }
 
@@ -175,6 +188,10 @@ public sealed class ImageOptimizerEngine
     catch (ToolNotFoundException ex)
     {
       return Result(OptimizationStatus.Failed, ex.Message);
+    }
+    catch (ToolTimedOutException ex)
+    {
+      return Result(OptimizationStatus.Failed, ex.Message, detail: ex.Detail);
     }
     catch (ToolFailedException ex)
     {
@@ -306,6 +323,12 @@ public sealed class ImageOptimizerEngine
   // Written on the note's second line once the staging copy is complete, so only a whole copy is ever put back.
   private const string ReadyMarker = "ready";
   private const string PendingFolder = "pending";
+
+  /// <summary>
+  /// True for formats with no pixels to compare. SVG is text that SVGO rewrites, so there's nothing to decode; every
+  /// bitmap format must be shown to decode to exactly the same pixels before it replaces the original.
+  /// </summary>
+  internal static bool MayReplaceUnchecked(ImageFormat format) => format == ImageFormat.Svg;
 
   /// <summary>True when a file takes a lot of memory and every core, so only one of them runs at a time.</summary>
   internal static bool IsHeavy(ImageFormat format, OptimizerSettings settings) =>

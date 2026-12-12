@@ -111,4 +111,13 @@
   <data name="ToolFailed" xml:space="preserve">
     <value>L'image n'a pas pu être traitée. Elle est peut-être endommagée ou utilise quelque chose que l'optimiseur ne prend pas en charge</value>
   </data>
+  <data name="ToolTimedOut" xml:space="preserve">
+    <value>L'optimisation a pris trop de temps et a été arrêtée</value>
+  </data>
+  <data name="CouldNotVerify" xml:space="preserve">
+    <value>Les images qui ne peuvent pas être vérifiées pixel par pixel ne sont pas modifiées</value>
+  </data>
+  <data name="SvgTooLarge" xml:space="preserve">
+    <value>Les SVG de plus de 32 Mo ne sont pas modifiés</value>
+  </data>
 </root>

@@ -203,4 +203,13 @@
   <data name="UnexpectedError" xml:space="preserve">
     <value>Se produjo un error inesperado</value>
   </data>
+  <data name="CrashMessage" xml:space="preserve">
+    <value>Image Optimizer Plus ha tenido un problema y tiene que cerrarse. Las imágenes ya optimizadas se conservan y la imagen en la que estaba trabajando se queda como estaba.
+
+Los detalles se guardaron en:
+{0}</value>
+  </data>
+  <data name="CrashMessageNoLog" xml:space="preserve">
+    <value>Image Optimizer Plus ha tenido un problema y tiene que cerrarse. Las imágenes ya optimizadas se conservan y la imagen en la que estaba trabajando se queda como estaba.</value>
+  </data>
 </root>

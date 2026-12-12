@@ -100,7 +100,7 @@ public class IcoTests : IDisposable
     var path = _files.Write("icon.ico", Icon(1, Bmp, Bmp));
     var before = File.ReadAllBytes(path);
 
-    var result = await ImageOptimizerEngine.CreateDefault(_tools).OptimizeAsync(path, new OptimizerSettings(), TestContext.Current.CancellationToken);
+    var result = await ImageOptimizerEngine.CreateDefault(_tools, new TrustingBitmapVerifier()).OptimizeAsync(path, new OptimizerSettings(), TestContext.Current.CancellationToken);
 
     Assert.Equal(OptimizationStatus.Skipped, result.Status);
     Assert.Equal(before, File.ReadAllBytes(path));
@@ -111,7 +111,7 @@ public class IcoTests : IDisposable
   {
     var path = _files.Write("icon.ico", Icon(1, Bmp, Png));
 
-    var result = await ImageOptimizerEngine.CreateDefault(_tools).OptimizeAsync(path, new OptimizerSettings { OptimizeIco = false }, TestContext.Current.CancellationToken);
+    var result = await ImageOptimizerEngine.CreateDefault(_tools, new TrustingBitmapVerifier()).OptimizeAsync(path, new OptimizerSettings { OptimizeIco = false }, TestContext.Current.CancellationToken);
 
     Assert.Equal(OptimizationStatus.Skipped, result.Status);
   }
@@ -125,7 +125,7 @@ public class IcoTests : IDisposable
     var original = Icon(type, Bmp, Png, Bmp);
     var path = _files.Write(name, original);
 
-    var result = await ImageOptimizerEngine.CreateDefault(_tools).OptimizeAsync(path, new OptimizerSettings(), TestContext.Current.CancellationToken);
+    var result = await ImageOptimizerEngine.CreateDefault(_tools, new TrustingBitmapVerifier()).OptimizeAsync(path, new OptimizerSettings(), TestContext.Current.CancellationToken);
 
     Assert.Equal(OptimizationStatus.Optimized, result.Status);
     Assert.Equal(ImageFormat.Ico, result.Format);
@@ -148,7 +148,7 @@ public class IcoTests : IDisposable
   {
     ToolRequirements.Require(_tools, "oxipng");
     var path = _files.Write("icon.ico", Icon(1, Bmp, Png));
-    var engine = ImageOptimizerEngine.CreateDefault(_tools);
+    var engine = ImageOptimizerEngine.CreateDefault(_tools, new TrustingBitmapVerifier());
     await engine.OptimizeAsync(path, new OptimizerSettings(), TestContext.Current.CancellationToken);
     var optimized = File.ReadAllBytes(path);
 

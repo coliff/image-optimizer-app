@@ -111,4 +111,13 @@
   <data name="ToolFailed" xml:space="preserve">
     <value>画像を処理できませんでした。ファイルが破損しているか、最適化ツールが対応していない機能が使われている可能性があります</value>
   </data>
+  <data name="ToolTimedOut" xml:space="preserve">
+    <value>最適化に時間がかかりすぎたため、中止しました</value>
+  </data>
+  <data name="CouldNotVerify" xml:space="preserve">
+    <value>ピクセル単位で確認できない画像は変更されません</value>
+  </data>
+  <data name="SvgTooLarge" xml:space="preserve">
+    <value>32 MB を超える SVG は変更されません</value>
+  </data>
 </root>

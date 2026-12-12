@@ -217,4 +217,15 @@
     <value>Something unexpected went wrong</value>
     <comment>Shown before "The file was left untouched."</comment>
   </data>
+  <data name="CrashMessage" xml:space="preserve">
+    <value>Image Optimizer Plus ran into a problem and has to close. Images that were already optimized are kept, and the image it was working on is left as it was.
+
+Details were saved to:
+{0}</value>
+    <comment>Shown when the app crashes. {0} is the path of the crash log file.</comment>
+  </data>
+  <data name="CrashMessageNoLog" xml:space="preserve">
+    <value>Image Optimizer Plus ran into a problem and has to close. Images that were already optimized are kept, and the image it was working on is left as it was.</value>
+    <comment>Shown when the app crashes and the crash log couldn't be written.</comment>
+  </data>
 </root>

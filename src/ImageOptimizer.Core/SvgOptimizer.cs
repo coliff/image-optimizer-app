@@ -26,6 +26,10 @@ public sealed class SvgOptimizer(Func<string?> locateScript) : IFormatOptimizer
 
   public async Task<CandidateSet> CreateCandidatesAsync(OptimizationContext context, CancellationToken cancellationToken)
   {
+    // SVGO keeps the whole document in memory as JavaScript objects, many times the size of the file, inside the
+    // app's own process. Files this large are drawings or maps that are rarely worth it, and could run the PC low on memory.
+    if (new FileInfo(context.InputPath).Length > MaxFileSize)
+      return CandidateSet.Skip(Strings.SvgTooLarge);
     // The result is always written as UTF-8, so text in any other encoding would come out garbled.
     var bytes = await File.ReadAllBytesAsync(context.InputPath, cancellationToken).ConfigureAwait(false);
     string input;
@@ -85,6 +89,15 @@ public sealed class SvgOptimizer(Func<string?> locateScript) : IFormatOptimizer
   private const int StackSize = 256 * 1024 * 1024;
   private const int MaxRecursion = 10_000;
 
+  /// <summary>Larger SVGs are left untouched (see <see cref="CreateCandidatesAsync"/>).</summary>
+  internal long MaxFileSize { get; init; } = 32L * 1024 * 1024;
+
+  /// <summary>
+  /// How long SVGO may work on one file before it's stopped, the same as the other optimizers. SVGO is much slower in
+  /// Jint than in Node.js: an SVG with a few thousand shapes can take minutes, so this can't be much shorter.
+  /// </summary>
+  internal TimeSpan TimeLimit { get; set; } = ToolRunner.DefaultTimeLimit;
+
   private static Task<string?> RunWithLargeStackAsync(Func<string?> work)
   {
     var result = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -110,6 +123,7 @@ public sealed class SvgOptimizer(Func<string?> locateScript) : IFormatOptimizer
   /// <summary>Returns the optimized SVG, or null when it's nested too deeply for SVGO.</summary>
   private string? Optimize(string input, string config, CancellationToken cancellationToken)
   {
+    using var timeLimit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
     try
     {
       if (_engine is null || _optimize is null)
@@ -124,8 +138,10 @@ public sealed class SvgOptimizer(Func<string?> locateScript) : IFormatOptimizer
         _engine = engine;
       }
 
-      // Lets closing the app stop a large SVG part way through, like the other optimizers.
-      _engine.Constraints.Find<CancellationConstraint>()?.Reset(cancellationToken);
+      // Lets closing the app, or the time limit, stop a large SVG part way through, like the other optimizers.
+      // The clock starts once SVGO is loaded, so loading it the first time doesn't count against the file.
+      timeLimit.CancelAfter(TimeLimit);
+      _engine.Constraints.Find<CancellationConstraint>()?.Reset(timeLimit.Token);
       var options = _engine.Evaluate($"({config})");
       return _engine.Invoke(_optimize, input, options).AsObject().Get("data").AsString();
     }
@@ -135,7 +151,12 @@ public sealed class SvgOptimizer(Func<string?> locateScript) : IFormatOptimizer
     }
     catch (ExecutionCanceledException)
     {
-      throw new OperationCanceledException(cancellationToken);
+      // A run stopped part way may leave SVGO's state half changed, so the next file starts with a fresh engine.
+      _engine = null;
+      _optimize = null;
+      if (cancellationToken.IsCancellationRequested)
+        throw new OperationCanceledException(cancellationToken);
+      throw new ToolTimedOutException("svgo", TimeLimit);
     }
     catch (JintException ex)
     {

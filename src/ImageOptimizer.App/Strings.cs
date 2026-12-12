@@ -68,6 +68,8 @@ public static class Strings
   public static string ToolTipFailed(string reason) => Format(reason);
   public static string ToolTipDetails(string detail) => Format(detail);
   public static string UnexpectedError => Get();
+  public static string CrashMessage(string path) => Format(path);
+  public static string CrashMessageNoLog => Get();
 
   // Settings window
   public static string RestoreDefaults => Get();
