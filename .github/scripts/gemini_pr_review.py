@@ -15,12 +15,26 @@ import time
 import urllib.error
 import urllib.request
 
-HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+HUNK_PATTERN = r"^@@ -\d+(?:,(?P<old>\d+))? \+(?P<start>\d+)(?:,(?P<new>\d+))? @@"
+HUNK_RE = re.compile(HUNK_PATTERN)
+DIFF_GIT_RE = re.compile(r"^diff --git a/(.*) b/\1$")
+TRAILING_WS_RE = re.compile(r"[ \t]+(\r?)$")
+META_PREFIXES = (
+    "new file mode",
+    "deleted file mode",
+    "old mode",
+    "new mode",
+    "rename from",
+    "rename to",
+    "copy from",
+    "copy to",
+    "Binary files",
+    "GIT binary patch",
+)
 FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
-FILE_BOUNDARY_PREFIXES = ("+++ ", "--- ", "diff --git ")
 
 NO_DIFF_MESSAGE = "No reviewable diff after excluding lockfiles and generated files."
-STYLE_ONLY_MESSAGE = "Only style/formatting changes remain; skipping review."
+STYLE_ONLY_MESSAGE = "Only trailing-whitespace changes remain; skipping review."
 DEFAULT_SUMMARY = "Automated Gemini review completed."
 # Alias that follows Google's latest Flash model; override with vars.GEMINI_MODEL.
 DEFAULT_MODEL = "gemini-flash-latest"
@@ -74,8 +88,9 @@ SYSTEM_PROMPT = (
     "You are a senior code reviewer. Inspect the annotated git diff where [LN] "
     "marks the exact line number in the new file (RIGHT side of the diff) of "
     "every added (+) and unchanged context line; [DEL ] marks removed lines. "
-    "Lockfiles, generated files, and formatting/style-only changes have already "
-    "been filtered out. "
+    "Lockfiles, generated files, and trailing-whitespace-only changes have "
+    'already been filtered out. Metadata lines such as "rename from" or '
+    '"deleted file mode" describe file-level changes. '
     "Return ONLY valid JSON matching this schema with no markdown fences:\n"
     '{"verdict":"clean or issues","summary":"short overall summary","comments":'
     '[{"path":"file/path","line":12,"body":"what is wrong and why it matters",'
@@ -105,7 +120,7 @@ SYSTEM_PROMPT = (
 
 def read_text(path: str) -> str:
     """Read a file, replacing undecodable bytes."""
-    with open(path, encoding="utf-8", errors="replace") as f:
+    with open(path, encoding="utf-8", errors="replace", newline="") as f:
         return f.read()
 
 
@@ -118,15 +133,15 @@ def git(*args: str, check: bool = True) -> str:
     return result.stdout.decode("utf-8", errors="replace")
 
 
-def pr_diffs() -> tuple[str, str]:
-    """Return the PR diff and its whitespace-insensitive version.
+def pr_diff() -> str:
+    """Return the PR diff.
 
     The checkout is the merge commit with fetch-depth 2, so HEAD^1 is the base
     branch and the diff to HEAD is exactly what the PR changes.
     """
     git("rev-parse", "--verify", "HEAD^2")  # fails unless HEAD is the merge commit
     spec = ["HEAD^1", "HEAD", "--", ".", *EXCLUDE_PATHSPECS]
-    return git("diff", "-U10", *spec), git("diff", "-U10", "-w", *spec)
+    return git("-c", "core.quotePath=false", "diff", "-U10", *spec)
 
 
 def base_guidelines() -> str:
@@ -139,73 +154,92 @@ def base_guidelines() -> str:
     return "\n".join(parts)
 
 
-def normalize_style_token(s: str) -> str:
-    """Strip whitespace, quotes and semicolons so style-only edits compare equal."""
-    s = re.sub(r"\s+", "", s)
-    s = s.replace("'", '"').replace(";", "")
-    return s
-
-
 def is_added(diff_line: str) -> bool:
-    """Return True for an added line, excluding the +++ file header."""
-    return diff_line.startswith("+") and not diff_line.startswith("+++")
+    """Return True for an added line inside a hunk."""
+    return diff_line.startswith("+")
 
 
 def is_removed(diff_line: str) -> bool:
-    """Return True for a removed line, excluding the --- file header."""
-    return diff_line.startswith("-") and not diff_line.startswith("---")
+    """Return True for a removed line inside a hunk."""
+    return diff_line.startswith("-")
 
 
-def normalized_lines(hunk: dict, predicate) -> list[str]:
-    """Normalize the hunk lines matching predicate, dropping ones that end up empty."""
-    result = []
-    for diff_line in hunk["lines"]:
-        if predicate(diff_line):
-            norm = normalize_style_token(diff_line[1:])
-            if norm:
-                result.append(norm)
-    return result
+def new_entry(path: str) -> dict:
+    """Start a file entry of a parsed diff."""
+    return {"path": path, "hunks": [], "meta": []}
 
 
-def split_file_hunks(diff_text: str) -> dict[str, list[dict]]:
-    """Split a unified diff into hunks, keyed by the new file path."""
-    files: dict[str, list[dict]] = {}
-    current_file = None
-    current_hunk: dict | None = None
+def read_hunk_body(lines: list[str], start: int, hunk: dict) -> int:
+    """Append a hunk's body lines to it and return the index after them.
 
-    for diff_line in diff_text.splitlines():
-        if diff_line.startswith("+++ b/"):
-            current_file = diff_line[6:].strip()
-            files.setdefault(current_file, [])
-            current_hunk = None
+    The body is read by the line counts in the hunk header, so a removed
+    line such as "-- x" (shown as "--- x") is never read as a file header.
+    The diff must be split on "\n" only, the way git counts lines.
+    """
+    old_left, new_left = hunk["old_len"], hunk["new_len"]
+    i = start
+    while i < len(lines):
+        diff_line = lines[i]
+        if old_left <= 0 and new_left <= 0 and not diff_line.startswith("\\"):
+            break
+        i += 1
+        hunk["lines"].append(diff_line)
+        if diff_line.startswith("\\"):
             continue
-        if diff_line.startswith(FILE_BOUNDARY_PREFIXES):
-            current_file = None
-            current_hunk = None
-            continue
+        if not diff_line.startswith("+"):
+            old_left -= 1
+        if not diff_line.startswith("-"):
+            new_left -= 1
+    return i
 
-        if current_file is None:
-            continue
 
-        m = HUNK_RE.match(diff_line)
-        if m:
-            current_hunk = {
+def note_file_line(entry: dict, diff_line: str) -> None:
+    """Record a file header line outside any hunk on its diff entry."""
+    if diff_line.startswith("+++ b/"):
+        entry["path"] = diff_line[6:].strip()
+    elif diff_line.startswith(META_PREFIXES):
+        if diff_line.startswith(("rename to ", "copy to ")):
+            target = diff_line.split(" ", 2)[2].strip()
+            if not target.startswith('"'):
+                entry["path"] = target
+        entry["meta"].append(diff_line)
+
+
+def split_file_entries(diff_text: str) -> list[dict]:
+    """Split a unified diff into one entry per file.
+
+    Each entry keeps its hunks, plus the metadata lines for deleted, added,
+    renamed, copied, mode-changed and binary files. A file whose path git
+    quoted keeps an empty path, so its hunks never land in another file. The
+    path comes from "diff --git" only when both sides match, otherwise from
+    "+++ b/", "rename to" or "copy to".
+    """
+    lines = diff_text.split("\n")
+    entries: list[dict] = []
+    i = 0
+    while i < len(lines):
+        diff_line = lines[i]
+        i += 1
+        if diff_line.startswith("diff --git "):
+            m = DIFF_GIT_RE.match(diff_line)
+            entries.append(new_entry(m.group(1) if m else ""))
+            continue
+        if not entries:
+            continue
+        h = HUNK_RE.match(diff_line)
+        if h:
+            hunk = {
                 "header": diff_line,
-                "start_new": int(m.group(1)),
+                "start_new": int(h["start"]),
+                "old_len": int(h["old"]) if h["old"] is not None else 1,
+                "new_len": int(h["new"]) if h["new"] is not None else 1,
                 "lines": [],
             }
-            files[current_file].append(current_hunk)
-        elif current_hunk is not None:
-            current_hunk["lines"].append(diff_line)
-
-    return files
-
-
-def hunk_style_signature(hunk: dict) -> str:
-    """Build a whitespace/style-insensitive signature of a hunk's changes."""
-    added = normalized_lines(hunk, is_added)
-    removed = normalized_lines(hunk, is_removed)
-    return f"ADD:{'|'.join(added)}||DEL:{'|'.join(removed)}"
+            entries[-1]["hunks"].append(hunk)
+            i = read_hunk_body(lines, i, hunk)
+        else:
+            note_file_line(entries[-1], diff_line)
+    return entries
 
 
 def has_changes(hunk: dict) -> bool:
@@ -213,48 +247,62 @@ def has_changes(hunk: dict) -> bool:
     return any(is_added(dl) or is_removed(dl) for dl in hunk["lines"])
 
 
-def is_style_only(hunk: dict, no_ws_sigs: set[str]) -> bool:
-    """Return True when a hunk only changes whitespace, quotes or semicolons."""
-    if hunk_style_signature(hunk) not in no_ws_sigs:
-        return False
-    return normalized_lines(hunk, is_added) == normalized_lines(hunk, is_removed)
+def is_whitespace_only(hunk: dict) -> bool:
+    """Return True when a hunk only changes trailing whitespace.
+
+    Nothing else is treated as formatting: indentation, spaces inside a line,
+    quotes and semicolons can all change behavior.
+    """
+    old_side: list[str] = []
+    new_side: list[str] = []
+    for diff_line in hunk["lines"]:
+        if diff_line.startswith("\\"):
+            continue
+        text = TRAILING_WS_RE.sub(r"\1", diff_line[1:])
+        if not is_added(diff_line):
+            old_side.append(text)
+        if not is_removed(diff_line):
+            new_side.append(text)
+    return old_side == new_side
 
 
-def is_reviewable(hunk: dict, no_ws_sigs: set[str]) -> bool:
-    """Return True when a hunk has changes beyond whitespace and style."""
-    return has_changes(hunk) and not is_style_only(hunk, no_ws_sigs)
+def is_reviewable(hunk: dict) -> bool:
+    """Return True when a hunk has changes beyond trailing whitespace."""
+    return has_changes(hunk) and not is_whitespace_only(hunk)
 
 
-def annotate_diff(raw_diff: str, no_ws_diff: str) -> tuple[str, dict[str, set[int]]]:
-    """Annotate reviewable hunks with new-file line numbers.
+def annotate_diff(raw_diff: str) -> tuple[str, dict[str, set[int]]]:
+    """Annotate the diff with new-file line numbers.
 
     Returns the annotated diff and, for each file, the line numbers that
-    can carry an inline review comment.
+    can carry an inline review comment. Binary files appear only as their
+    "Binary files ... differ" metadata line.
     """
-    raw_files = split_file_hunks(raw_diff)
-    no_ws_files = split_file_hunks(no_ws_diff)
-
     valid_lines_by_file: dict[str, set[int]] = {}
     annotated_lines: list[str] = []
 
-    for file_path, hunks in raw_files.items():
-        no_ws_sigs = {hunk_style_signature(h) for h in no_ws_files.get(file_path, [])}
-        kept_hunks = [h for h in hunks if is_reviewable(h, no_ws_sigs)]
-
-        if not kept_hunks:
+    for entry in split_file_entries(raw_diff):
+        file_path = entry["path"]
+        if not file_path:
+            continue
+        kept_hunks = [h for h in entry["hunks"] if is_reviewable(h)]
+        if not kept_hunks and not entry["meta"]:
             continue
 
         valid_lines = valid_lines_by_file.setdefault(file_path, set())
         annotated_lines.append(f"diff --git a/{file_path} b/{file_path}")
-        annotated_lines.append(f"--- a/{file_path}")
-        annotated_lines.append(f"+++ b/{file_path}")
+        annotated_lines.extend(f"       {meta}" for meta in entry["meta"])
+        if kept_hunks:
+            added = any(m.startswith("new file mode") for m in entry["meta"])
+            annotated_lines.append("--- /dev/null" if added else f"--- a/{file_path}")
+            deleted = any(m.startswith("deleted file mode") for m in entry["meta"])
+            annotated_lines.append("+++ /dev/null" if deleted else f"+++ b/{file_path}")
 
         for hunk in kept_hunks:
             annotated_lines.append(hunk["header"])
             new_line = hunk["start_new"]
             for diff_line in hunk["lines"]:
                 if diff_line.startswith("\\"):
-                    # "\ No newline at end of file" is not a line of either file.
                     annotated_lines.append(f"       {diff_line}")
                 elif is_removed(diff_line):
                     annotated_lines.append(f"[DEL ] {diff_line}")
@@ -867,14 +915,14 @@ def main() -> None:
         )
         return
 
-    raw_diff, no_ws_diff = pr_diffs()
-    if not raw_diff.strip() or not no_ws_diff.strip():
+    raw_diff = pr_diff()
+    if not raw_diff.strip():
         print(NO_DIFF_MESSAGE)
         mark_not_reviewed(existing, NO_DIFF_MESSAGE)
         return
 
-    annotated_diff, valid_lines_by_file = annotate_diff(raw_diff, no_ws_diff)
-    if not valid_lines_by_file:
+    annotated_diff, valid_lines_by_file = annotate_diff(raw_diff)
+    if not annotated_diff:
         print(STYLE_ONLY_MESSAGE)
         mark_not_reviewed(existing, STYLE_ONLY_MESSAGE)
         return

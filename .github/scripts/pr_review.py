@@ -10,7 +10,8 @@ import urllib.request
 
 HUNK_PATTERN = r"^@@ -\d+(?:,(?P<old>\d+))? \+(?P<start>\d+)(?:,(?P<new>\d+))? @@"
 HUNK_RE = re.compile(HUNK_PATTERN)
-DIFF_GIT_RE = re.compile(r"^diff --git a/(.*) b/(.*)$")
+DIFF_GIT_RE = re.compile(r"^diff --git a/(.*) b/\1$")
+TRAILING_WS_RE = re.compile(r"[ \t]+(\r?)$")
 META_PREFIXES = (
     "new file mode",
     "deleted file mode",
@@ -77,7 +78,7 @@ SYSTEM_PROMPT = (
 
 def read_text(path: str) -> str:
     """Read a diff file, replacing undecodable bytes."""
-    with open(path, encoding="utf-8", errors="replace") as f:
+    with open(path, encoding="utf-8", errors="replace", newline="") as f:
         return f.read()
 
 
@@ -91,11 +92,6 @@ def is_removed(diff_line: str) -> bool:
     return diff_line.startswith("-")
 
 
-def changed_text(hunk: dict, predicate) -> list[str]:
-    """Return the hunk's lines matching predicate, without trailing whitespace."""
-    return [dl[1:].rstrip() for dl in hunk["lines"] if predicate(dl)]
-
-
 def new_entry(path: str) -> dict:
     """Start a file entry of a parsed diff."""
     return {"path": path, "hunks": [], "meta": [], "binary": False}
@@ -106,6 +102,7 @@ def read_hunk_body(lines: list[str], start: int, hunk: dict) -> int:
 
     The body is read by the line counts in the hunk header, so a removed
     line such as "-- x" (shown as "--- x") is never read as a file header.
+    The diff must be split on "\n" only, the way git counts lines.
     """
     old_left, new_left = hunk["old_len"], hunk["new_len"]
     i = start
@@ -129,6 +126,10 @@ def note_file_line(entry: dict, diff_line: str) -> None:
     if diff_line.startswith("+++ b/"):
         entry["path"] = diff_line[6:].strip()
     elif diff_line.startswith(META_PREFIXES):
+        if diff_line.startswith(("rename to ", "copy to ")):
+            target = diff_line.split(" ", 2)[2].strip()
+            if not target.startswith('"'):
+                entry["path"] = target
         entry["meta"].append(diff_line)
         if diff_line.startswith(BINARY_PREFIXES):
             entry["binary"] = True
@@ -138,17 +139,20 @@ def split_file_entries(diff_text: str) -> list[dict]:
     """Split a unified diff into one entry per file.
 
     Each entry keeps its hunks, plus the metadata lines for deleted, added,
-    renamed, copied, mode-changed and binary files.
+    renamed, copied, mode-changed and binary files. A file whose path git
+    quoted keeps an empty path, so its hunks never land in another file. The
+    path comes from "diff --git" only when both sides match, otherwise from
+    "+++ b/", "rename to" or "copy to".
     """
-    lines = diff_text.splitlines()
+    lines = diff_text.split("\n")
     entries: list[dict] = []
     i = 0
     while i < len(lines):
         diff_line = lines[i]
         i += 1
-        m = DIFF_GIT_RE.match(diff_line)
-        if m:
-            entries.append(new_entry(m.group(2)))
+        if diff_line.startswith("diff --git "):
+            m = DIFF_GIT_RE.match(diff_line)
+            entries.append(new_entry(m.group(1) if m else ""))
             continue
         if not entries:
             continue
@@ -179,7 +183,17 @@ def is_whitespace_only(hunk: dict) -> bool:
     Nothing else is treated as formatting: indentation, spaces inside a line,
     quotes and semicolons can all change behavior.
     """
-    return changed_text(hunk, is_added) == changed_text(hunk, is_removed)
+    old_side: list[str] = []
+    new_side: list[str] = []
+    for diff_line in hunk["lines"]:
+        if diff_line.startswith("\\"):
+            continue
+        text = TRAILING_WS_RE.sub(r"\1", diff_line[1:])
+        if not is_added(diff_line):
+            old_side.append(text)
+        if not is_removed(diff_line):
+            new_side.append(text)
+    return old_side == new_side
 
 
 def is_reviewable(hunk: dict) -> bool:
@@ -199,6 +213,8 @@ def annotate_diff(raw_diff: str) -> tuple[str, dict[str, set[int]], list[str]]:
 
     for entry in split_file_entries(raw_diff):
         file_path = entry["path"]
+        if not file_path:
+            continue
         kept_hunks = [h for h in entry["hunks"] if is_reviewable(h)]
         if entry["binary"]:
             binary_files.append(file_path)
@@ -209,7 +225,8 @@ def annotate_diff(raw_diff: str) -> tuple[str, dict[str, set[int]], list[str]]:
         annotated_lines.append(f"diff --git a/{file_path} b/{file_path}")
         annotated_lines.extend(f"       {meta}" for meta in entry["meta"])
         if kept_hunks:
-            annotated_lines.append(f"--- a/{file_path}")
+            added = any(m.startswith("new file mode") for m in entry["meta"])
+            annotated_lines.append("--- /dev/null" if added else f"--- a/{file_path}")
             deleted = any(m.startswith("deleted file mode") for m in entry["meta"])
             annotated_lines.append("+++ /dev/null" if deleted else f"+++ b/{file_path}")
 

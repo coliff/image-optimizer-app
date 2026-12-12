@@ -16,6 +16,7 @@ on:
       - "!.github/workflows/ollama-pro-pr-review.yml"
       - "!.github/scripts/gemini_pr_review.py"
       - "!.github/workflows/gemini-pr-review.yml"
+      - "!.python-lint"
   pull_request:
     paths:
       - "**"
@@ -29,6 +30,7 @@ on:
       - "!.github/workflows/ollama-pro-pr-review.yml"
       - "!.github/scripts/gemini_pr_review.py"
       - "!.github/workflows/gemini-pr-review.yml"
+      - "!.python-lint"
   workflow_dispatch:
 
 permissions:
