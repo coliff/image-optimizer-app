@@ -78,7 +78,7 @@ jobs:
             ":!*.pb.go"
           )
 
-          git diff -U10 "origin/$BASE_REF...HEAD" -- . "${PATHSPECS[@]}" > pr.diff
+          git -c core.quotePath=false diff -U10 "origin/$BASE_REF...HEAD" -- . "${PATHSPECS[@]}" > pr.diff
 
           for f in AGENTS.md .github/AGENTS.md; do
             if git cat-file -e "origin/$BASE_REF:$f" 2>/dev/null; then
