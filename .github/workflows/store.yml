@@ -1,0 +1,84 @@
+name: Submit to the Microsoft Store
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+    secrets:
+      PARTNER_CENTER_TENANT_ID:
+        required: false
+      PARTNER_CENTER_SELLER_ID:
+        required: false
+      PARTNER_CENTER_CLIENT_ID:
+        required: false
+      PARTNER_CENTER_CLIENT_SECRET:
+        required: false
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release whose .msix to submit, like v1.0.2"
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: microsoft-store
+  cancel-in-progress: false
+
+jobs:
+  submit:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check the Microsoft Store secrets
+        id: store
+        shell: pwsh
+        env:
+          PARTNER_CENTER_TENANT_ID: ${{ secrets.PARTNER_CENTER_TENANT_ID }}
+          PARTNER_CENTER_SELLER_ID: ${{ secrets.PARTNER_CENTER_SELLER_ID }}
+          PARTNER_CENTER_CLIENT_ID: ${{ secrets.PARTNER_CENTER_CLIENT_ID }}
+          PARTNER_CENTER_CLIENT_SECRET: ${{ secrets.PARTNER_CENTER_CLIENT_SECRET }}
+        run: |
+          $names = 'PARTNER_CENTER_TENANT_ID', 'PARTNER_CENTER_SELLER_ID', 'PARTNER_CENTER_CLIENT_ID', 'PARTNER_CENTER_CLIENT_SECRET'
+          $missing = $names | Where-Object { -not [Environment]::GetEnvironmentVariable($_) }
+          if ($missing) {
+            "::warning::Skipped the Microsoft Store submission because these secrets aren't set: $($missing -join ', '). Upload the release's .msix in Partner Center instead."
+            "submit=false" >> $env:GITHUB_OUTPUT
+          } else {
+            "submit=true" >> $env:GITHUB_OUTPUT
+          }
+
+      - uses: microsoft/microsoft-store-apppublisher@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0 # v1.4
+        if: steps.store.outputs.submit == 'true'
+        with:
+          version: v0.4.5
+
+      - name: Submit the release's package
+        if: steps.store.outputs.submit == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          PARTNER_CENTER_TENANT_ID: ${{ secrets.PARTNER_CENTER_TENANT_ID }}
+          PARTNER_CENTER_SELLER_ID: ${{ secrets.PARTNER_CENTER_SELLER_ID }}
+          PARTNER_CENTER_CLIENT_ID: ${{ secrets.PARTNER_CENTER_CLIENT_ID }}
+          PARTNER_CENTER_CLIENT_SECRET: ${{ secrets.PARTNER_CENTER_CLIENT_SECRET }}
+          STORE_APP_ID: 9PG9RCDCGP9X
+        run: |
+          $tag = $env:TAG.Trim()
+          if (-not $tag.StartsWith('v')) { $tag = "v$tag" }
+          if ($tag -notmatch '^v\d+\.\d+\.\d+$') { throw "'$tag' isn't a release tag like v1.2.3" }
+          gh release download $tag --repo $env:GITHUB_REPOSITORY --pattern '*.msix' --dir msix
+          if ($LASTEXITCODE -ne 0) { throw "Couldn't download the .msix from the $tag release" }
+          $package = (Get-ChildItem msix -Filter *.msix | Select-Object -First 1).FullName
+          if (-not $package) { throw "The $tag release has no .msix" }
+          msstore reconfigure --tenantId $env:PARTNER_CENTER_TENANT_ID --sellerId $env:PARTNER_CENTER_SELLER_ID `
+            --clientId $env:PARTNER_CENTER_CLIENT_ID --clientSecret $env:PARTNER_CENTER_CLIENT_SECRET
+          if ($LASTEXITCODE -ne 0) { throw "Couldn't sign in to Partner Center" }
+          msstore publish $package --appId $env:STORE_APP_ID --replacePackages
+          if ($LASTEXITCODE -ne 0) { throw "Couldn't submit $package to the Microsoft Store" }
