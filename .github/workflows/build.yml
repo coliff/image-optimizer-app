@@ -12,6 +12,8 @@ on:
       - "!LICENSE"
       - "!.github/dependabot.yml"
       - "!.github/CODEOWNERS"
+      - "!.github/scripts/pr_review.py"
+      - "!.github/workflows/ollama-pro-pr-review.yml"
   pull_request:
     paths:
       - "**"
@@ -21,6 +23,8 @@ on:
       - "!LICENSE"
       - "!.github/dependabot.yml"
       - "!.github/CODEOWNERS"
+      - "!.github/scripts/pr_review.py"
+      - "!.github/workflows/ollama-pro-pr-review.yml"
   workflow_dispatch:
 
 permissions:
