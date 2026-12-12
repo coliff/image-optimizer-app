@@ -14,6 +14,8 @@ on:
       - "!.github/CODEOWNERS"
       - "!.github/scripts/pr_review.py"
       - "!.github/workflows/ollama-pro-pr-review.yml"
+      - "!.github/scripts/gemini_pr_review.py"
+      - "!.github/workflows/gemini-pr-review.yml"
   pull_request:
     paths:
       - "**"
@@ -25,6 +27,8 @@ on:
       - "!.github/CODEOWNERS"
       - "!.github/scripts/pr_review.py"
       - "!.github/workflows/ollama-pro-pr-review.yml"
+      - "!.github/scripts/gemini_pr_review.py"
+      - "!.github/workflows/gemini-pr-review.yml"
   workflow_dispatch:
 
 permissions:
