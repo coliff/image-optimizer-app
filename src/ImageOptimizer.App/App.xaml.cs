@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Markup;
+using System.Windows.Threading;
 using ImageOptimizer.Core;
 
 namespace ImageOptimizer.App;
@@ -13,6 +14,34 @@ public partial class App : Application
   public App(SingleInstance? instance = null)
   {
     _instance = instance;
+    DispatcherUnhandledException += OnUnhandledException;
+  }
+
+  private bool _crashed;
+
+  /// <summary>
+  /// An error in the window that nothing else handled. It's noted down in the crash log and explained, then the app
+  /// closes the normal way, so running optimizers are stopped and their temporary files removed. Originals are only
+  /// replaced in one final step, so every image is either optimized or exactly as it was.
+  /// </summary>
+  private void OnUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+  {
+    e.Handled = true;
+    if (_crashed)
+      return;
+    _crashed = true;
+
+    var path = CrashLog.DefaultPath;
+    var message = CrashLog.TryWrite(e.Exception, "UI thread", path) ? Strings.CrashMessage(path) : Strings.CrashMessageNoLog;
+    try
+    {
+      MessageBox.Show(message, "Image Optimizer Plus", MessageBoxButton.OK, MessageBoxImage.Error);
+    }
+    catch (Exception)
+    {
+      // Too broken to show a message; still close.
+    }
+    Shutdown(1);
   }
 
   protected override void OnStartup(StartupEventArgs e)

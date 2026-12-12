@@ -14,14 +14,7 @@ public class ToolIntegrationTests : IDisposable
   private void RequireTools(params string[] tools) => ToolRequirements.Require(_tools, tools);
 
   private ImageOptimizerEngine Engine() =>
-      ImageOptimizerEngine.CreateDefault(_tools, new ExactBytesVerifier());
-
-  /// <summary>Stand-in for the WPF decoder used by the app: compares decoded pixels via the tools themselves.</summary>
-  private sealed class ExactBytesVerifier : IPixelVerifier
-  {
-    public Task<VerificationResult> VerifyAsync(ImageFormat format, string originalPath, string candidatePath, string workDirectory, CancellationToken cancellationToken) =>
-        Task.FromResult(VerificationResult.NotSupported);
-  }
+      ImageOptimizerEngine.CreateDefault(_tools, new TrustingBitmapVerifier());
 
   [Fact]
   public async Task Png_gets_smaller()
@@ -434,6 +427,35 @@ public class ToolIntegrationTests : IDisposable
     Assert.StartsWith("<svg", svg);
     Assert.DoesNotContain("inkscape", svg);
     Assert.Contains("viewBox", svg);
+  }
+
+  [Fact]
+  public async Task Svg_larger_than_the_limit_is_left_untouched()
+  {
+    var path = _files.CopyFixture("drawing.svg");
+    var svgo = new SvgOptimizer(() => null) { MaxFileSize = 10 };
+    var context = new OptimizationContext(path, _files.Directory, new OptimizerSettings());
+
+    var set = await svgo.CreateCandidatesAsync(context, TestContext.Current.CancellationToken);
+
+    Assert.Equal(Strings.SvgTooLarge, set.SkipReason);
+  }
+
+  [Fact]
+  public async Task Svgo_is_stopped_at_its_time_limit_and_the_next_file_still_works()
+  {
+    ToolRequirements.RequireFile(_tools, SvgOptimizer.ScriptName);
+    var rects = string.Concat(Enumerable.Range(0, 500).Select(i => $"<rect x=\"{i}\" y=\"0\" width=\"1.000\" height=\"1.000\" fill=\"#ff0000\"/>"));
+    var path = _files.Write("large.svg", System.Text.Encoding.UTF8.GetBytes($"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 500 1\">{rects}</svg>"));
+    var svgo = new SvgOptimizer(() => _tools.LocateFile(SvgOptimizer.ScriptName)) { TimeLimit = TimeSpan.FromMilliseconds(1) };
+    var context = new OptimizationContext(path, _files.Directory, new OptimizerSettings());
+
+    var ex = await Assert.ThrowsAsync<ToolTimedOutException>(() => svgo.CreateCandidatesAsync(context, TestContext.Current.CancellationToken));
+    Assert.Equal("svgo", ex.Tool);
+
+    svgo.TimeLimit = TimeSpan.FromMinutes(2);
+    var set = await svgo.CreateCandidatesAsync(context, TestContext.Current.CancellationToken);
+    Assert.Single(set.Candidates);
   }
 
   [Fact]

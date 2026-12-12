@@ -203,4 +203,13 @@
   <data name="UnexpectedError" xml:space="preserve">
     <value>予期しないエラーが発生しました</value>
   </data>
+  <data name="CrashMessage" xml:space="preserve">
+    <value>Image Optimizer Plus で問題が発生したため、終了します。最適化済みの画像はそのまま残り、処理中だった画像は元のまま変更されません。
+
+詳細は次の場所に保存されました:
+{0}</value>
+  </data>
+  <data name="CrashMessageNoLog" xml:space="preserve">
+    <value>Image Optimizer Plus で問題が発生したため、終了します。最適化済みの画像はそのまま残り、処理中だった画像は元のまま変更されません。</value>
+  </data>
 </root>

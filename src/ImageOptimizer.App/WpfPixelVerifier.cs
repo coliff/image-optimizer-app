@@ -62,9 +62,10 @@ public sealed class WpfPixelVerifier : IPixelVerifier
 
       using var originalStream = new MemoryStream(a.Data, writable: false);
       using var candidateStream = new MemoryStream(b.Data, writable: false);
-      // Like a PNG file, an image Windows can't read in the original is left to the lossless tool.
-      if (Compare(originalStream, candidateStream, cancellationToken) == VerificationResult.Different)
-        return VerificationResult.Different;
+      // Like a PNG file, an image Windows can't read in the original can't be checked, so the icon is kept as it is.
+      var result = Compare(originalStream, candidateStream, cancellationToken);
+      if (result != VerificationResult.Identical)
+        return result;
     }
     return VerificationResult.Identical;
   }
@@ -78,7 +79,7 @@ public sealed class WpfPixelVerifier : IPixelVerifier
     }
     catch (Exception ex) when (ex is not OperationCanceledException)
     {
-      // Windows can't read the original, so there's nothing to compare against; trust the lossless tool.
+      // Windows can't read the original, so there's nothing to compare against. The engine keeps the original.
       return VerificationResult.NotSupported;
     }
 

@@ -138,6 +138,48 @@ public class EngineTests : IDisposable
   }
 
   [Fact]
+  public async Task Never_replaces_an_image_whose_pixels_could_not_be_checked()
+  {
+    var path = _files.CopyFixture("unoptimized.png");
+    var before = File.ReadAllBytes(path);
+    var engine = Engine(ctx => new([WriteCandidate(ctx, "a.png", 100)]), new FakeVerifier(VerificationResult.NotSupported));
+
+    var result = await engine.OptimizeAsync(path, new OptimizerSettings(), TestContext.Current.CancellationToken);
+
+    Assert.Equal(OptimizationStatus.Skipped, result.Status);
+    Assert.Equal(Strings.CouldNotVerify, result.Message);
+    Assert.Equal(before, File.ReadAllBytes(path));
+    Assert.Equal([path], Directory.GetFiles(_files.Directory));
+  }
+
+  [Theory]
+  [InlineData(ImageFormat.Svg, true)]
+  [InlineData(ImageFormat.Png, false)]
+  [InlineData(ImageFormat.Jpeg, false)]
+  [InlineData(ImageFormat.WebP, false)]
+  [InlineData(ImageFormat.Avif, false)]
+  [InlineData(ImageFormat.JpegXl, false)]
+  [InlineData(ImageFormat.Gif, false)]
+  [InlineData(ImageFormat.Ico, false)]
+  public void Only_svg_may_replace_the_original_without_a_pixel_check(ImageFormat format, bool allowed) =>
+      Assert.Equal(allowed, ImageOptimizerEngine.MayReplaceUnchecked(format));
+
+  [Fact]
+  public async Task A_tool_that_takes_too_long_leaves_the_original_untouched()
+  {
+    var path = _files.CopyFixture("unoptimized.png");
+    var before = File.ReadAllBytes(path);
+    var engine = Engine(_ => throw new ToolTimedOutException("oxipng", TimeSpan.FromMinutes(15)));
+
+    var result = await engine.OptimizeAsync(path, new OptimizerSettings(), TestContext.Current.CancellationToken);
+
+    Assert.Equal(OptimizationStatus.Failed, result.Status);
+    Assert.Equal(Strings.ToolTimedOut, result.Message);
+    Assert.Equal("oxipng was stopped after 900 seconds", result.Detail);
+    Assert.Equal(before, File.ReadAllBytes(path));
+  }
+
+  [Fact]
   public async Task Skips_verification_for_container_only_changes()
   {
     var path = _files.CopyFixture("unoptimized.png");

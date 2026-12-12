@@ -203,4 +203,13 @@
   <data name="UnexpectedError" xml:space="preserve">
     <value>Ein unerwarteter Fehler ist aufgetreten</value>
   </data>
+  <data name="CrashMessage" xml:space="preserve">
+    <value>Bei Image Optimizer Plus ist ein Problem aufgetreten und das Programm muss beendet werden. Bereits optimierte Bilder bleiben erhalten, und das Bild, an dem gerade gearbeitet wurde, bleibt unverändert.
+
+Details wurden gespeichert unter:
+{0}</value>
+  </data>
+  <data name="CrashMessageNoLog" xml:space="preserve">
+    <value>Bei Image Optimizer Plus ist ein Problem aufgetreten und das Programm muss beendet werden. Bereits optimierte Bilder bleiben erhalten, und das Bild, an dem gerade gearbeitet wurde, bleibt unverändert.</value>
+  </data>
 </root>

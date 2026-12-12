@@ -32,11 +32,13 @@ It's in English, French, German, Italian, Japanese and Spanish, and follows the 
 3. Candidates that aren't **strictly smaller** than the original are thrown away.
 4. The smallest candidate is decoded and compared **pixel by pixel** with the original
    (Windows imaging for PNG/JPEG, `dwebp` for WebP, `avifdec` for AVIF, `djxl` for JPEG XL, each PNG image inside an icon, and every frame of a GIF as browsers
-   draw it, along with its timing and loop count). Any difference and it's discarded.
+   draw it, along with its timing and loop count). Any difference and it's discarded. If the original
+   can't be decoded for this check, the file is left untouched rather than trusted.
 5. If the file changed on disk in the meantime, nothing is written.
 6. Only then is the original swapped for the candidate in a single `File.Replace` step.
 
-If anything fails along the way, the original file is left exactly as it was.
+If anything fails along the way, the original file is left exactly as it was. An optimizer that runs for
+more than 15 minutes on one file is stopped, and that file is left as it was.
 
 | Format  | Tool                                                                          | What it does                                                                                                                                                                                                                                                  |
 | ------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -67,6 +69,10 @@ only its orientation tag.
 Settings are stored in
 `%LocalAppData%\Packages\1915coliff.ImageOptimizerPlus_yk8d2007an6n6\LocalCache\Roaming\ImageOptimizer\settings.json`.
 Windows keeps a Store app's `%AppData%` inside its package folder, so the file is removed when the app is uninstalled.
+
+If the app ever runs into a problem it can't recover from, it saves the details to
+`%LocalAppData%\Packages\1915coliff.ImageOptimizerPlus_yk8d2007an6n6\LocalCache\Local\ImageOptimizer\crash.log`
+before it closes. The file stays on your PC; attach it to a bug report to help track the problem down.
 
 ## Install
 

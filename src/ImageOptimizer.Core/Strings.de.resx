@@ -111,4 +111,13 @@
   <data name="ToolFailed" xml:space="preserve">
     <value>Das Bild konnte nicht verarbeitet werden. Es ist möglicherweise beschädigt oder nutzt etwas, das das Optimierungsprogramm nicht unterstützt</value>
   </data>
+  <data name="ToolTimedOut" xml:space="preserve">
+    <value>Die Optimierung hat zu lange gedauert und wurde abgebrochen</value>
+  </data>
+  <data name="CouldNotVerify" xml:space="preserve">
+    <value>Bilder, die nicht Pixel für Pixel geprüft werden können, werden nicht verändert</value>
+  </data>
+  <data name="SvgTooLarge" xml:space="preserve">
+    <value>SVGs über 32 MB werden nicht verändert</value>
+  </data>
 </root>

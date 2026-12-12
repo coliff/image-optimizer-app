@@ -18,6 +18,13 @@
   every file.
 - Files that OneDrive, antivirus or Explorer open for a moment are tried again a couple of times, instead of being
   marked as failed straight away.
+- An optimizer that gets stuck, or runs for more than 15 minutes on one file, is stopped, and the file is marked as
+  failed and left as it was. Before, it could hold up the rest of the list for good.
+- An image is only ever replaced after its pixels have been checked against the original. Before, a PNG or JPEG that
+  Windows couldn't decode for the check was replaced anyway, trusting the optimizer; now it's left untouched.
+- If the app runs into a problem it can't recover from, it now explains what happened, saves the details to a
+  crash log on your PC and closes cleanly, instead of disappearing without a word.
+- SVGs larger than 32 MB are left untouched, so a huge drawing or map can't run the PC low on memory.
 - The app only ever runs the optimizers it ships with. If one is missing, the file is marked as failed, instead of
   quietly using a copy of the same name found elsewhere on the PC.
 

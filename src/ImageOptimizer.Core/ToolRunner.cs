@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 
 namespace ImageOptimizer.Core;
 
@@ -21,6 +22,15 @@ public sealed class ToolFailedException(string tool, int exitCode, string output
   public string Detail => $"{Tool} (exit code {ExitCode}): {Output}".Trim().TrimEnd(':');
 }
 
+/// <summary>A bundled tool ran for longer than <see cref="ToolRunner.TimeLimit"/> and was stopped.</summary>
+public sealed class ToolTimedOutException(string tool, TimeSpan timeLimit)
+    : Exception(Strings.ToolTimedOut)
+{
+  public string Tool { get; } = tool;
+  public TimeSpan TimeLimit { get; } = timeLimit;
+  public string Detail => string.Create(CultureInfo.InvariantCulture, $"{Tool} was stopped after {TimeLimit.TotalSeconds:0} seconds");
+}
+
 public interface IToolRunner
 {
   Task RunAsync(string tool, IReadOnlyList<string> arguments, CancellationToken cancellationToken);
@@ -32,16 +42,26 @@ public sealed class ToolRunner : IToolRunner
   private readonly IReadOnlyList<string> _searchDirectories;
   private readonly bool _searchPath;
 
+  /// <summary>
+  /// How long one run of a tool may take before it's stopped. A tool that hangs (or Maximum compression's zopfli on a
+  /// huge image) would otherwise hold one of the few workers forever. This is far longer than any normal run takes.
+  /// </summary>
+  public static readonly TimeSpan DefaultTimeLimit = TimeSpan.FromMinutes(15);
+
+  public TimeSpan TimeLimit { get; }
+
   /// <param name="searchDirectories">Folders holding the bundled tools; <see cref="DefaultSearchDirectories"/> when null.</param>
   /// <param name="searchPath">
   /// Also look on PATH when a tool isn't in those folders. Only debug builds do this by default, so development builds
   /// work with locally installed tools. A release build only ever runs the tools it ships with, never an unknown copy
   /// of the same name that happens to be on PATH.
   /// </param>
-  public ToolRunner(IEnumerable<string>? searchDirectories = null, bool? searchPath = null)
+  /// <param name="timeLimit">How long one run may take; <see cref="DefaultTimeLimit"/> when null.</param>
+  public ToolRunner(IEnumerable<string>? searchDirectories = null, bool? searchPath = null, TimeSpan? timeLimit = null)
   {
     _searchDirectories = (searchDirectories ?? DefaultSearchDirectories()).ToList();
     _searchPath = searchPath ?? IsDebugBuild;
+    TimeLimit = timeLimit ?? DefaultTimeLimit;
   }
 
 #if DEBUG
@@ -122,9 +142,11 @@ public sealed class ToolRunner : IToolRunner
 
     var stdout = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
     var stderr = process.StandardError.ReadToEndAsync(CancellationToken.None);
+    using var timeLimit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+    timeLimit.CancelAfter(TimeLimit);
     try
     {
-      await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+      await process.WaitForExitAsync(timeLimit.Token).ConfigureAwait(false);
     }
     catch (OperationCanceledException)
     {
@@ -135,7 +157,9 @@ public sealed class ToolRunner : IToolRunner
       catch (InvalidOperationException)
       {
       }
-      throw;
+      if (cancellationToken.IsCancellationRequested)
+        throw;
+      throw new ToolTimedOutException(tool, TimeLimit);
     }
 
     var output = (await stderr.ConfigureAwait(false)) + (await stdout.ConfigureAwait(false));
