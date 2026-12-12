@@ -297,6 +297,28 @@ public class InspectorTests
   }
 
   [Fact]
+  public void A_dropped_link_stands_for_the_image_it_points_to()
+  {
+    using var files = new TestFiles();
+    var photos = Path.Combine(files.Directory, "photos");
+    Directory.CreateDirectory(photos);
+    var a = files.CopyFixture("photo.jpg", Path.Combine("photos", "a.jpg"));
+    var link = Path.Combine(files.Directory, "link.jpg");
+    var broken = Path.Combine(files.Directory, "broken.jpg");
+    try
+    {
+      File.CreateSymbolicLink(link, a);
+      File.CreateSymbolicLink(broken, Path.Combine(photos, "missing.jpg"));
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+      Assert.Skip("This account can't create symbolic links.");
+    }
+
+    Assert.Equal([Path.GetFullPath(a)], FileCollector.Collect([link, a, broken]));
+  }
+
+  [Fact]
   public void Settings_round_trip_and_survive_corruption()
   {
     using var files = new TestFiles();

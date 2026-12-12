@@ -19,10 +19,10 @@ public static class FileCollector
       {
         files = EnumerateImages(path, skipNodeModules, skipOnlineOnly);
       }
-      else if (File.Exists(path) && ImageFormats.HasSupportedExtension(path) && !ImageOptimizerEngine.IsStagingFile(path) &&
-               !(skipOnlineOnly && IsOnlineOnly(File.GetAttributes(path))))
+      else if (File.Exists(path) && ResolveLink(path) is { } file && ImageFormats.HasSupportedExtension(file) &&
+               !ImageOptimizerEngine.IsStagingFile(file) && !(skipOnlineOnly && IsOnlineOnly(File.GetAttributes(file))))
       {
-        files = [path];
+        files = [file];
       }
       else
       {
@@ -84,6 +84,25 @@ public static class FileCollector
         if (entries[i].IsDirectory)
           folders.Push(entries[i].Path);
       }
+    }
+  }
+
+  /// <summary>
+  /// The image a dropped file stands for: the file itself, or the image a symbolic link points to. Replacing the link
+  /// would turn it into a separate copy and leave the image it points to as it was. Null when the link is broken.
+  /// </summary>
+  private static string? ResolveLink(string path)
+  {
+    try
+    {
+      var info = new FileInfo(path);
+      if (info.LinkTarget is null)
+        return path;
+      return info.ResolveLinkTarget(returnFinalTarget: true) is FileInfo { Exists: true } target ? target.FullName : null;
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+      return null;
     }
   }
 

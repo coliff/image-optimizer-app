@@ -311,6 +311,50 @@ public class EngineTests : IDisposable
   }
 
   [Fact]
+  public async Task A_read_only_image_leaves_no_work_folder_behind()
+  {
+    var path = _files.CopyFixture("unoptimized.png");
+    File.SetAttributes(path, FileAttributes.ReadOnly);
+    var engine = Engine(ctx => new([]));
+
+    try
+    {
+      var result = await engine.OptimizeAsync(path, new OptimizerSettings(), TestContext.Current.CancellationToken);
+
+      Assert.Equal(OptimizationStatus.AlreadyOptimized, result.Status);
+      Assert.Empty(Directory.GetDirectories(Path.Combine(_files.Directory, "work")));
+    }
+    finally
+    {
+      File.SetAttributes(path, FileAttributes.Normal);
+    }
+  }
+
+  [Fact]
+  public void Old_work_folders_holding_read_only_files_are_cleaned_up()
+  {
+    var workRoot = Path.Combine(_files.Directory, "work");
+    var engine = Engine(ctx => new([]));
+    var folder = Directory.CreateDirectory(Path.Combine(workRoot, "old")).FullName;
+    var input = Path.Combine(folder, "input.png");
+    File.WriteAllText(input, "x");
+    File.SetAttributes(input, FileAttributes.ReadOnly);
+    Directory.SetLastWriteTimeUtc(folder, DateTime.UtcNow.AddDays(-2));
+
+    try
+    {
+      engine.CleanUpLeftovers(TimeSpan.FromDays(1));
+
+      Assert.False(Directory.Exists(folder));
+    }
+    finally
+    {
+      if (File.Exists(input))
+        File.SetAttributes(input, FileAttributes.Normal);
+    }
+  }
+
+  [Fact]
   public void A_complete_staging_copy_is_put_back_when_a_cut_short_swap_left_no_original()
   {
     var workRoot = Path.Combine(_files.Directory, "work");

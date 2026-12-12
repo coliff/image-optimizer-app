@@ -100,6 +100,8 @@ public sealed class ImageOptimizerEngine
       // Tools only ever read a private copy, so a misbehaving tool can't damage the original.
       var input = Path.Combine(workDirectory, "input" + ExtensionFor(format));
       await RetryWhileLockedAsync(() => File.Copy(path, input, overwrite: true), cancellationToken).ConfigureAwait(false);
+      // The copy takes the original's attributes, and Windows won't delete a folder that holds a read-only file.
+      File.SetAttributes(input, FileAttributes.Normal);
 
       CandidateSet set;
       var heavy = IsHeavy(format, settings);
@@ -210,15 +212,51 @@ public sealed class ImageOptimizerEngine
       // Keep the note while a staging copy that couldn't be dealt with is still there, so a later start handles it.
       if (staging is null || TryDiscardStaging(staging, path, mayRestore: swapStarted))
         TryDelete(pendingRecord);
+      TryDeleteDirectory(workDirectory);
+    }
+  }
+
+  /// <summary>
+  /// Deletes a work folder and everything in it. Windows refuses to delete a folder that holds a read-only file, so
+  /// if that's what stopped it, the files are made writable and it tries once more. False if it's still there.
+  /// </summary>
+  internal static bool TryDeleteDirectory(string folder)
+  {
+    for (var attempt = 0; ; attempt++)
+    {
       try
       {
-        if (Directory.Exists(workDirectory))
-          Directory.Delete(workDirectory, recursive: true);
+        if (Directory.Exists(folder))
+          Directory.Delete(folder, recursive: true);
+        return true;
+      }
+      catch (UnauthorizedAccessException) when (attempt == 0 && TryClearReadOnly(folder))
+      {
       }
       catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
       {
+        return false;
       }
     }
+  }
+
+  private static bool TryClearReadOnly(string folder)
+  {
+    var cleared = false;
+    try
+    {
+      foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }))
+      {
+        if ((file.Attributes & FileAttributes.ReadOnly) == 0)
+          continue;
+        file.Attributes &= ~FileAttributes.ReadOnly;
+        cleared = true;
+      }
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+    }
+    return cleared;
   }
 
   /// <summary>
@@ -403,13 +441,8 @@ public sealed class ImageOptimizerEngine
       {
         if (Path.GetFileName(folder) == PendingFolder || Directory.GetLastWriteTimeUtc(folder) > cutoff)
           continue;
-        try
-        {
-          Directory.Delete(folder, recursive: true);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-        }
+        // Earlier versions left the copy of every read-only image behind, because its folder couldn't be deleted.
+        TryDeleteDirectory(folder);
       }
     }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
