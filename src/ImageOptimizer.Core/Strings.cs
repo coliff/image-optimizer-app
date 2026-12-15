@@ -38,6 +38,7 @@ internal static class Strings
   public static string LossyCannotRecompress(ImageFormat format) => Format(ImageFormats.DisplayName(format));
   public static string AnimatedWebPNothingToRemove => Get();
   public static string JpegTrailingData => Get();
+  public static string JpegDamaged => Get();
   public static string SvgNotUtf8 => Get();
   public static string SvgTooDeep => Get();
   public static string AvifGrid => Get();

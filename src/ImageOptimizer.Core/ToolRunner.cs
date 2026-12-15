@@ -116,15 +116,16 @@ public sealed class ToolRunner : IToolRunner
   public async Task RunAsync(string tool, IReadOnlyList<string> arguments, CancellationToken cancellationToken)
   {
     var executable = Locate(tool) ?? throw new ToolNotFoundException(tool);
+    var (relativeArguments, folder) = RelativeToCommonFolder(arguments);
     var startInfo = new ProcessStartInfo(executable)
     {
       UseShellExecute = false,
       CreateNoWindow = true,
       RedirectStandardOutput = true,
       RedirectStandardError = true,
-      WorkingDirectory = Path.GetDirectoryName(executable)!,
+      WorkingDirectory = folder ?? Path.GetDirectoryName(executable)!,
     };
-    foreach (var argument in arguments)
+    foreach (var argument in relativeArguments)
       startInfo.ArgumentList.Add(argument);
 
     using var process = new Process { StartInfo = startInfo };
@@ -165,6 +166,32 @@ public sealed class ToolRunner : IToolRunner
     var output = (await stderr.ConfigureAwait(false)) + (await stdout.ConfigureAwait(false));
     if (process.ExitCode != 0)
       throw new ToolFailedException(tool, process.ExitCode, FirstLine(output));
+  }
+
+  /// <summary>
+  /// The arguments with each full path replaced by its file name, and the folder they're all in, for the tool to start
+  /// in. jpegtran, gifsicle, avifenc and avifdec open files with the C runtime's ANSI functions, so they can't open a
+  /// path with letters outside the Windows code page, such as a user name in another alphabet in the temporary
+  /// folder's path. The file names the optimizers choose are plain ASCII. Unchanged when the paths are in different
+  /// folders, or a file name could be mistaken for an option.
+  /// </summary>
+  internal static (IReadOnlyList<string> Arguments, string? Folder) RelativeToCommonFolder(IReadOnlyList<string> arguments)
+  {
+    string? folder = null;
+    foreach (var argument in arguments)
+    {
+      if (!Path.IsPathFullyQualified(argument))
+        continue;
+      var parent = Path.GetDirectoryName(argument);
+      var name = Path.GetFileName(argument);
+      if (string.IsNullOrEmpty(parent) || name.Length == 0 || name.StartsWith('-') ||
+          (folder is not null && !string.Equals(folder, parent, StringComparison.Ordinal)))
+        return (arguments, null);
+      folder = parent;
+    }
+    if (folder is null)
+      return (arguments, null);
+    return (arguments.Select(argument => Path.IsPathFullyQualified(argument) ? Path.GetFileName(argument) : argument).ToList(), folder);
   }
 
   private static string FirstLine(string text)

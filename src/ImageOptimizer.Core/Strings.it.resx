@@ -60,6 +60,9 @@
   <data name="JpegTrailingData" xml:space="preserve">
     <value>I JPEG con dati aggiuntivi dopo l'immagine (come il video di una foto in movimento o una mappa di guadagno HDR) non vengono modificati</value>
   </data>
+  <data name="JpegDamaged" xml:space="preserve">
+    <value>I JPEG con dati danneggiati (come un download interrotto) non vengono modificati</value>
+  </data>
   <data name="SvgNotUtf8" xml:space="preserve">
     <value>Gli SVG non codificati in UTF-8 non vengono modificati</value>
   </data>

@@ -49,4 +49,38 @@ public class ToolRunnerTests
   [Fact]
   public void The_default_time_limit_is_generous() =>
       Assert.Equal(ToolRunner.DefaultTimeLimit, new ToolRunner().TimeLimit);
+
+  [Fact]
+  public void Tools_start_in_the_folder_of_their_files_and_get_only_the_file_names()
+  {
+    var folder = Path.Combine(Path.GetTempPath(), "Łukasz 画像", "work");
+
+    var (arguments, start) = ToolRunner.RelativeToCommonFolder(
+        ["-copy", "icc", "-outfile", Path.Combine(folder, "baseline.jpg"), Path.Combine(folder, "input.jpg")]);
+
+    Assert.Equal(folder, start);
+    Assert.Equal(new[] { "-copy", "icc", "-outfile", "baseline.jpg", "input.jpg" }, arguments);
+  }
+
+  [Fact]
+  public void Paths_in_different_folders_are_passed_in_full()
+  {
+    string[] given = ["-o", Path.Combine(Path.GetTempPath(), "a", "out.png"), Path.Combine(Path.GetTempPath(), "b", "in.png")];
+
+    var (arguments, start) = ToolRunner.RelativeToCommonFolder(given);
+
+    Assert.Null(start);
+    Assert.Equal(given, arguments);
+  }
+
+  [Fact]
+  public void A_file_name_that_looks_like_an_option_is_passed_in_full()
+  {
+    string[] given = [Path.Combine(Path.GetTempPath(), "-o.png")];
+
+    var (arguments, start) = ToolRunner.RelativeToCommonFolder(given);
+
+    Assert.Null(start);
+    Assert.Equal(given, arguments);
+  }
 }
