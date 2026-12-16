@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.0.3 - Unreleased
+
+- JPEG, GIF and AVIF images no longer all fail when your Windows user name has letters outside the system's
+  language settings, such as a Polish or Chinese name on an English copy of Windows.
+- Damaged JPEGs, such as a cut-off download, are now skipped and left exactly as they are, with a note saying why,
+  instead of being marked as failed.
+- Read-only images no longer leave a full-size copy behind in the temporary folder. Copies left there by earlier
+  versions are cleaned up the next time the app starts.
+- A symbolic link dropped on the window, or opened from Explorer, now optimizes the image it points
+  to, instead of replacing the link with a copy of the image. Broken links are skipped.
+
 ## v1.0.2 - 2026-12-12
 
 - Adding a large folder no longer freezes the window. Folders are searched in the background, images appear in
