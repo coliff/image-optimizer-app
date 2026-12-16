@@ -549,4 +549,38 @@ public class ToolIntegrationTests : IDisposable
     Assert.Equal(OptimizationStatus.Failed, result.Status);
     Assert.Equal(before, File.ReadAllBytes(path));
   }
+
+  [Fact]
+  public async Task Cut_off_jpeg_is_left_alone()
+  {
+    RequireTools("jpegtran");
+    var photo = File.ReadAllBytes(TestFiles.FixturePath("photo.jpg"));
+    var jpeg = photo[..(photo.Length * 2 / 3)];
+    var path = _files.Write("cut-off.jpg", jpeg);
+
+    var result = await Engine().OptimizeAsync(path, new OptimizerSettings(), TestContext.Current.CancellationToken);
+
+    Assert.Equal(OptimizationStatus.Skipped, result.Status);
+    Assert.Equal(jpeg, File.ReadAllBytes(path));
+  }
+
+  [Fact]
+  public async Task Tools_work_when_the_temporary_folder_has_letters_outside_the_windows_code_page()
+  {
+    RequireTools("jpegtran", "gifsicle", "avifenc", "avifdec");
+    // A user name in another alphabet puts letters like these in the temporary folder's path.
+    var work = Directory.CreateDirectory(Path.Combine(_files.Directory, "Łukasz 画像")).FullName;
+    var settings = new OptimizerSettings();
+
+    async Task<CandidateSet> Run(IFormatOptimizer optimizer, string fixture)
+    {
+      var input = Path.Combine(work, "input" + Path.GetExtension(fixture));
+      File.Copy(TestFiles.FixturePath(fixture), input, overwrite: true);
+      return await optimizer.CreateCandidatesAsync(new OptimizationContext(input, work, settings), TestContext.Current.CancellationToken);
+    }
+
+    Assert.All((await Run(new JpegOptimizer(_tools), "photo.jpg")).Candidates, c => Assert.True(new FileInfo(c.Path).Length > 0));
+    Assert.All((await Run(new GifOptimizer(_tools), "animation.gif")).Candidates, c => Assert.True(new FileInfo(c.Path).Length > 0));
+    Assert.NotEmpty((await Run(new AvifOptimizer(_tools), "lossless.avif")).Candidates);
+  }
 }

@@ -137,6 +137,9 @@ public sealed class IcoOptimizer(IToolRunner tools) : IFormatOptimizer
 /// <summary>JPEG: jpegtran (lossless Huffman optimization and progressive re-ordering of the DCT data).</summary>
 public sealed class JpegOptimizer(IToolRunner tools) : IFormatOptimizer
 {
+  /// <summary>jpegtran's exit code when it finished but warned about the input, such as "Premature end of JPEG file".</summary>
+  internal const int JpegtranWarning = 2;
+
   public ImageFormat Format => ImageFormat.Jpeg;
 
   public async Task<CandidateSet> CreateCandidatesAsync(OptimizationContext context, CancellationToken cancellationToken)
@@ -163,7 +166,16 @@ public sealed class JpegOptimizer(IToolRunner tools) : IFormatOptimizer
       candidates.Add(new(progressive));
     }
 
-    await Task.WhenAll(tasks).ConfigureAwait(false);
+    try
+    {
+      await Task.WhenAll(tasks).ConfigureAwait(false);
+    }
+    catch (ToolFailedException ex) when (ex is { Tool: "jpegtran", ExitCode: JpegtranWarning })
+    {
+      // jpegtran fixes up damaged data (a cut-off download, stray bytes) as it goes and says so with this exit code.
+      // Its copy is no longer a lossless copy of the file as it is, so the original is kept.
+      return CandidateSet.Skip(Strings.JpegDamaged);
+    }
     if (orientation is > 1)
     {
       foreach (var candidate in candidates)
