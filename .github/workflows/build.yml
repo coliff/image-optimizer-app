@@ -13,9 +13,8 @@ on:
       - "!.github/dependabot.yml"
       - "!.github/CODEOWNERS"
       - "!.github/scripts/pr_review.py"
-      - "!.github/workflows/ollama-pro-pr-review.yml"
+      - "!.github/workflows/pr-review-*.yml"
       - "!.github/scripts/gemini_pr_review.py"
-      - "!.github/workflows/gemini-pr-review.yml"
       - "!.python-lint"
   pull_request:
     paths:
@@ -27,9 +26,8 @@ on:
       - "!.github/dependabot.yml"
       - "!.github/CODEOWNERS"
       - "!.github/scripts/pr_review.py"
-      - "!.github/workflows/ollama-pro-pr-review.yml"
+      - "!.github/workflows/pr-review-*.yml"
       - "!.github/scripts/gemini_pr_review.py"
-      - "!.github/workflows/gemini-pr-review.yml"
       - "!.python-lint"
   workflow_dispatch:
 
