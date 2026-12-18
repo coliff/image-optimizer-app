@@ -47,6 +47,55 @@ public class ToolRunnerTests
   }
 
   [Fact]
+  public async Task A_stopped_tool_has_exited_when_the_run_ends()
+  {
+    var folder = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(folder);
+    try
+    {
+      string tool;
+      string[] arguments;
+      if (OperatingSystem.IsWindows())
+      {
+        var script = Path.Combine(folder, "hold.ps1");
+        File.WriteAllText(script, "Set-Content -Path (Join-Path $PWD 'pid.txt') -Value $PID; Start-Sleep -Seconds 60");
+        tool = "powershell";
+        arguments = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script];
+      }
+      else
+      {
+        var script = Path.Combine(folder, "hold.sh");
+        File.WriteAllText(script, "echo $$ > pid.txt\nexec sleep 60\n");
+        tool = "sh";
+        arguments = [script];
+      }
+      var tools = new ToolRunner([], searchPath: true, timeLimit: TimeSpan.FromSeconds(10));
+
+      await Assert.ThrowsAsync<ToolTimedOutException>(() => tools.RunAsync(tool, arguments, TestContext.Current.CancellationToken));
+
+      var id = int.Parse(File.ReadAllText(Path.Combine(folder, "pid.txt")).Trim(), System.Globalization.CultureInfo.InvariantCulture);
+      Assert.False(IsRunning(id), "the tool was still running after the run ended");
+    }
+    finally
+    {
+      ImageOptimizerEngine.TryDeleteDirectory(folder);
+    }
+  }
+
+  private static bool IsRunning(int id)
+  {
+    try
+    {
+      using var process = System.Diagnostics.Process.GetProcessById(id);
+      return !process.HasExited;
+    }
+    catch (ArgumentException)
+    {
+      return false;
+    }
+  }
+
+  [Fact]
   public void The_default_time_limit_is_generous() =>
       Assert.Equal(ToolRunner.DefaultTimeLimit, new ToolRunner().TimeLimit);
 
