@@ -95,11 +95,31 @@ jobs:
     needs: inline-review
     if: needs.inline-review.outputs.approved == 'true'
     runs-on: ubuntu-slim
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
+      actions: read
       contents: write
       pull-requests: write
     steps:
+      - name: Wait for Build to pass
+        run: |
+          deadline=$((SECONDS + 780))
+          while :; do
+            state=$(gh api "repos/$REPO/actions/workflows/build.yml/runs?head_sha=$HEAD_SHA&event=pull_request&per_page=1" --jq '.workflow_runs[] | "\(.status) \(.conclusion)"')
+            echo "Build: ${state:-no run}"
+            case "$state" in
+              "completed success") break ;;
+              completed*) echo "::error::Build did not pass on $HEAD_SHA, so the pull request is not merged"; exit 1 ;;
+              "") if [ "$SECONDS" -ge 90 ]; then echo "Build doesn't run for these changes"; break; fi ;;
+            esac
+            if [ "$SECONDS" -ge "$deadline" ]; then echo "::error::Build didn't finish in time, so the pull request is not merged"; exit 1; fi
+            sleep 20
+          done
+        env:
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+
       - name: Enable auto-merge
         run: gh pr merge "$PR_URL" --auto --squash --match-head-commit "$HEAD_SHA"
         env:
