@@ -151,13 +151,7 @@ public sealed class ToolRunner : IToolRunner
     }
     catch (OperationCanceledException)
     {
-      try
-      {
-        process.Kill(entireProcessTree: true);
-      }
-      catch (InvalidOperationException)
-      {
-      }
+      await StopAsync(process).ConfigureAwait(false);
       if (cancellationToken.IsCancellationRequested)
         throw;
       throw new ToolTimedOutException(tool, TimeLimit);
@@ -166,6 +160,34 @@ public sealed class ToolRunner : IToolRunner
     var output = (await stderr.ConfigureAwait(false)) + (await stdout.ConfigureAwait(false));
     if (process.ExitCode != 0)
       throw new ToolFailedException(tool, process.ExitCode, FirstLine(output));
+  }
+
+  /// <summary>How long a stopped tool gets to finish closing before the run gives up waiting for it.</summary>
+  internal static readonly TimeSpan StopWait = TimeSpan.FromSeconds(5);
+
+  /// <summary>
+  /// Ends a tool and waits for it to be gone. Windows ends a process in the background, so until it has, the tool can
+  /// still hold its files open, and the work folder it was writing to couldn't be removed straight afterwards. That
+  /// left a full-size copy of the image in the temporary folder for at least a day after a tool was stopped.
+  /// </summary>
+  private static async Task StopAsync(Process process)
+  {
+    try
+    {
+      process.Kill(entireProcessTree: true);
+    }
+    catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException)
+    {
+      // It ended on its own in the meantime, or Windows is already ending it.
+    }
+    using var wait = new CancellationTokenSource(StopWait);
+    try
+    {
+      await process.WaitForExitAsync(wait.Token).ConfigureAwait(false);
+    }
+    catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException)
+    {
+    }
   }
 
   /// <summary>
