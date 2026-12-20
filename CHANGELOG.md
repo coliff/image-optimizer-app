@@ -12,6 +12,7 @@
   to, instead of replacing the link with a copy of the image. Broken links are skipped.
 - When an optimizer is stopped (because it ran past its time limit, or the app was closed mid-batch), its
   temporary copy of the image is now removed straight away, instead of staying in the temporary folder for a day.
+- Updated libjpeg-turbo to 3.2.2, which includes bug fixes and memory-safety hardening.
 
 ## v1.0.2 - 2026-12-12
 
