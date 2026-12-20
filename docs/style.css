@@ -45,6 +45,13 @@
   box-sizing: border-box;
 }
 
+li,
+td,
+th,
+p {
+  text-wrap: pretty;
+}
+
 body {
   margin: 0;
   background-color: var(--bg);
