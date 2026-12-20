@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.0.3 - Unreleased
+## v1.0.3 - 2026-12-20
 
 - JPEG, GIF and AVIF images no longer all fail when your Windows user name has letters outside the system's
   language settings, such as a Polish or Chinese name on an English copy of Windows.
