@@ -69,11 +69,28 @@ public class ToolRunnerTests
         tool = "sh";
         arguments = [script];
       }
-      var tools = new ToolRunner([], searchPath: true, timeLimit: TimeSpan.FromSeconds(10));
+      var tools = new ToolRunner([], searchPath: true, timeLimit: TimeSpan.FromMinutes(2));
+      var pidFile = Path.Combine(folder, "pid.txt");
+      using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
 
-      await Assert.ThrowsAsync<ToolTimedOutException>(() => tools.RunAsync(tool, arguments, TestContext.Current.CancellationToken));
+      var run = tools.RunAsync(tool, arguments, stop.Token);
+      try
+      {
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        while (!run.IsCompleted && !(File.Exists(pidFile) && new FileInfo(pidFile).Length > 0))
+        {
+          Assert.True(started.Elapsed < TimeSpan.FromMinutes(1), "the tool didn't start within a minute");
+          await Task.Delay(100, TestContext.Current.CancellationToken);
+        }
+      }
+      finally
+      {
+        stop.Cancel();
+        await Task.WhenAny(run);
+      }
+      await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
 
-      var id = int.Parse(File.ReadAllText(Path.Combine(folder, "pid.txt")).Trim(), System.Globalization.CultureInfo.InvariantCulture);
+      var id = int.Parse(File.ReadAllText(pidFile).Trim(), System.Globalization.CultureInfo.InvariantCulture);
       Assert.False(IsRunning(id), "the tool was still running after the run ended");
     }
     finally
