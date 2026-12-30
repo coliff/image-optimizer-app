@@ -69,6 +69,9 @@
   <data name="SvgTooDeep" xml:space="preserve">
     <value>Les SVG trop profondément imbriqués ne sont pas modifiés</value>
   </data>
+  <data name="SvgWouldLoseIds" xml:space="preserve">
+    <value>Les SVG dont d'autres fichiers peuvent cibler les id ne sont pas modifiés, car l'optimisation en supprimerait certains</value>
+  </data>
   <data name="AvifGrid" xml:space="preserve">
     <value>Les AVIF en mosaïque (grille) ne sont pas modifiés</value>
   </data>

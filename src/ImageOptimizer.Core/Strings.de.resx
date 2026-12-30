@@ -69,6 +69,9 @@
   <data name="SvgTooDeep" xml:space="preserve">
     <value>Zu tief verschachtelte SVGs werden nicht verändert</value>
   </data>
+  <data name="SvgWouldLoseIds" xml:space="preserve">
+    <value>SVGs, deren IDs andere Dateien verlinken könnten, werden nicht verändert, weil die Optimierung einige davon entfernen würde</value>
+  </data>
   <data name="AvifGrid" xml:space="preserve">
     <value>Gekachelte AVIFs (Raster) werden nicht verändert</value>
   </data>

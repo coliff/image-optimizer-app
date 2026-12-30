@@ -479,6 +479,92 @@ public class ToolIntegrationTests : IDisposable
   }
 
   [Fact]
+  public async Task Svg_sprite_keeps_its_symbols()
+  {
+    ToolRequirements.RequireFile(_tools, SvgOptimizer.ScriptName);
+    // Nothing inside a sprite shows its symbols: pages do, with <use href="icons.svg#home">.
+    var path = _files.Write("sprite.svg", """
+        <svg xmlns="http://www.w3.org/2000/svg">
+          <!-- icons -->
+          <defs><linearGradient id="fade"><stop offset="0" stop-color="#ff0000"/></linearGradient></defs>
+          <symbol id="home" viewBox="0 0 10 10"><path d="M0,0 L10,0 L10,10 Z"/></symbol>
+          <symbol id="search" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></symbol>
+          <g id="hidden-layer" display="none"><rect width="10" height="10"/></g>
+        </svg>
+        """u8.ToArray());
+
+    var result = await Engine().OptimizeAsync(path, new OptimizerSettings(), TestContext.Current.CancellationToken);
+
+    Assert.Equal(OptimizationStatus.Optimized, result.Status);
+    var svg = File.ReadAllText(path);
+    Assert.DoesNotContain("icons", svg);
+    foreach (var id in new[] { "fade", "home", "search", "hidden-layer" })
+      Assert.Contains($"id=\"{id}\"", svg);
+  }
+
+  [Fact]
+  public async Task Inkscape_svg_is_still_optimized_when_its_editor_data_is_removed()
+  {
+    ToolRequirements.RequireFile(_tools, SvgOptimizer.ScriptName);
+    var path = _files.Write("inkscape.svg", """
+        <svg xmlns="http://www.w3.org/2000/svg" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" viewBox="0 0 10 10">
+          <!-- <g id="old-layer"/> -->
+          <metadata id="metadata1"/>
+          <sodipodi:namedview id="base" pagecolor="#ffffff"/>
+          <g id="layer1"><rect width="10" height="10" fill="#ff0000"/></g>
+        </svg>
+        """u8.ToArray());
+
+    var result = await Engine().OptimizeAsync(path, new OptimizerSettings(), TestContext.Current.CancellationToken);
+
+    Assert.Equal(OptimizationStatus.Optimized, result.Status);
+    var svg = File.ReadAllText(path);
+    Assert.DoesNotContain("namedview", svg);
+    Assert.Contains("id=\"layer1\"", svg);
+  }
+
+  [Fact]
+  public async Task Svg_without_ids_still_loses_its_hidden_parts()
+  {
+    ToolRequirements.RequireFile(_tools, SvgOptimizer.ScriptName);
+    var path = _files.Write("hidden.svg", """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">
+          <g display="none"><rect width="10" height="10" fill="#00ff00"/></g>
+          <rect width="10" height="10" fill="#ff0000"/>
+        </svg>
+        """u8.ToArray());
+
+    var result = await Engine().OptimizeAsync(path, new OptimizerSettings(), TestContext.Current.CancellationToken);
+
+    Assert.Equal(OptimizationStatus.Optimized, result.Status);
+    Assert.DoesNotContain("display", File.ReadAllText(path));
+  }
+
+  [Theory]
+  [InlineData("@media (prefers-color-scheme: dark) { .a { fill: #fff } }")]
+  [InlineData(".a:hover { fill: #fff }")]
+  public async Task Svg_keeps_style_rules_that_only_apply_some_of_the_time(string rule)
+  {
+    ToolRequirements.RequireFile(_tools, SvgOptimizer.ScriptName);
+    // Like a favicon that turns white in dark mode. Moving ".a" onto the rect as a style attribute would beat the rule.
+    var path = _files.Write("favicon.svg", System.Text.Encoding.UTF8.GetBytes($$"""
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">
+          <!-- favicon -->
+          <style>.a { fill: #000000 } {{rule}}</style>
+          <rect class="a" width="10" height="10"/>
+        </svg>
+        """));
+
+    var result = await Engine().OptimizeAsync(path, new OptimizerSettings(), TestContext.Current.CancellationToken);
+
+    Assert.Equal(OptimizationStatus.Optimized, result.Status);
+    var svg = File.ReadAllText(path);
+    Assert.Contains("class=\"a\"", svg);
+    Assert.DoesNotContain("style=", svg);
+    Assert.Contains("#fff", svg);
+  }
+
+  [Fact]
   public async Task Svg_keeps_metadata_when_asked()
   {
     ToolRequirements.RequireFile(_tools, SvgOptimizer.ScriptName);

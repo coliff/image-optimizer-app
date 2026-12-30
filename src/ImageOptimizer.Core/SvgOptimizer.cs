@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Jint;
 using Jint.Native;
 using Jint.Constraints;
@@ -41,13 +42,18 @@ public sealed class SvgOptimizer(Func<string?> locateScript) : IFormatOptimizer
     {
       return CandidateSet.Skip(Strings.SvgNotUtf8);
     }
-    var config = BuildConfig(context.Settings);
+    var keepStylesheet = HasRulesThatCannotBeInlined(input);
+    var ids = Ids(input);
 
     string? output;
     await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
     try
     {
-      output = await RunWithLargeStackAsync(() => Optimize(input, config, cancellationToken)).ConfigureAwait(false);
+      output = await RunWithLargeStackAsync(() => Optimize(input, BuildConfig(context.Settings, keepStylesheet), cancellationToken)).ConfigureAwait(false);
+      // SVGO removes parts that nothing in the file shows or uses, such as the symbols of an icon sprite or a hidden
+      // layer, but a web page can still show them through their id (icons.svg#home). Then it goes again without that.
+      if (output is not null && !ids.IsSubsetOf(Ids(output)))
+        output = await RunWithLargeStackAsync(() => Optimize(input, BuildConfig(context.Settings, keepStylesheet, keepUnusedParts: true), cancellationToken)).ConfigureAwait(false);
     }
     finally
     {
@@ -56,6 +62,8 @@ public sealed class SvgOptimizer(Func<string?> locateScript) : IFormatOptimizer
 
     if (output is null)
       return CandidateSet.Skip(Strings.SvgTooDeep);
+    if (!ids.IsSubsetOf(Ids(output)))
+      return CandidateSet.Skip(Strings.SvgWouldLoseIds);
     if (!output.Contains("<svg", StringComparison.Ordinal))
       throw new ToolFailedException("svgo", 1, "SVGO returned something that isn't an SVG");
 
@@ -64,11 +72,22 @@ public sealed class SvgOptimizer(Func<string?> locateScript) : IFormatOptimizer
     return new CandidateSet([new Candidate(candidate)]);
   }
 
-  internal static string BuildConfig(OptimizerSettings settings)
+  /// <param name="keepStylesheet">
+  /// Leaves the style sheet as it is rather than moving its rules onto the elements (see <see cref="HasRulesThatCannotBeInlined"/>).
+  /// </param>
+  /// <param name="keepUnusedParts">Keeps hidden parts, and parts nothing in the file uses, which can have ids other files point at.</param>
+  internal static string BuildConfig(OptimizerSettings settings, bool keepStylesheet = false, bool keepUnusedParts = false)
   {
     // cleanupIds renames and removes ids that nothing inside the file points at, but web pages often do: sprite
     // references like icons.svg#home, CSS and scripts that target an id, and #fragment links.
     var overrides = new Dictionary<string, bool> { ["cleanupIds"] = false };
+    if (keepStylesheet)
+      overrides["inlineStyles"] = false;
+    if (keepUnusedParts)
+    {
+      overrides["removeHiddenElems"] = false;
+      overrides["removeEmptyContainers"] = false;
+    }
     if (!settings.StripMetadata)
     {
       overrides["removeComments"] = false;
@@ -82,6 +101,61 @@ public sealed class SvgOptimizer(Func<string?> locateScript) : IFormatOptimizer
       plugins = new object[] { new { name = "preset-default", @params = new { overrides } } },
     });
   }
+
+  // NonBacktracking keeps these linear, so a huge file with an unclosed <style or comment can't take hours.
+  private const RegexOptions Patterns = RegexOptions.Singleline | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking;
+  private static readonly Regex StyleElement = new(@"<style\b([^>]*)>(.*?)</style\s*>", Patterns | RegexOptions.IgnoreCase);
+  private static readonly Regex MediaAttribute = new(@"\smedia\s*=", Patterns | RegexOptions.IgnoreCase);
+  private static readonly Regex CssComment = new(@"/\*.*?\*/", Patterns);
+  private static readonly Regex XmlComment = new(@"<!--.*?-->", Patterns);
+  private static readonly Regex IdAttribute = new(@"<([^\s/>!?]+)[^>]*?\sid\s*=\s*(?:""([^""]*)""|'([^']*)')", Patterns);
+
+  /// <summary>
+  /// True when a style sheet has rules that only apply some of the time, such as dark mode (<c>@media
+  /// (prefers-color-scheme: dark)</c>) or <c>:hover</c>. SVGO moves the other rules onto the elements as style
+  /// attributes, and those then win over the rules left behind, so a dark mode icon would stay dark.
+  /// </summary>
+  internal static bool HasRulesThatCannotBeInlined(string svg)
+  {
+    foreach (Match style in StyleElement.Matches(svg))
+    {
+      // <style media="(prefers-color-scheme: dark)"> makes the whole sheet conditional.
+      if (MediaAttribute.IsMatch(style.Groups[1].Value))
+        return true;
+      var css = CssComment.Replace(style.Groups[2].Value.Replace("<![CDATA[", "", StringComparison.Ordinal).Replace("]]>", "", StringComparison.Ordinal), "");
+      var start = 0;
+      for (var i = 0; i < css.Length; i++)
+      {
+        if (css[i] is '}' or ';')
+        {
+          start = i + 1;
+          continue;
+        }
+        if (css[i] != '{')
+          continue;
+        // What comes before a block is a selector, or an at-rule such as @media.
+        var prelude = css[start..i].Trim();
+        if (prelude.Contains(':') || (prelude.StartsWith('@') && !prelude.StartsWith("@font-face", StringComparison.OrdinalIgnoreCase) &&
+            !prelude.StartsWith("@keyframes", StringComparison.OrdinalIgnoreCase)))
+          return true;
+        start = i + 1;
+      }
+    }
+    return false;
+  }
+
+  /// <summary>
+  /// The ids in an SVG that other files may point at. SVGO is set up never to rename them, so each one should still be
+  /// there afterwards. Ids in comments, and on metadata and editor data (such as Inkscape's sodipodi:namedview) that
+  /// removing metadata takes out, don't count.
+  /// </summary>
+  internal static HashSet<string> Ids(string svg) =>
+      IdAttribute.Matches(XmlComment.Replace(svg, ""))
+          .Where(m => !m.Groups[1].Value.Contains(':') && !MetadataElements.Contains(m.Groups[1].Value))
+          .Select(m => m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value)
+          .ToHashSet(StringComparer.Ordinal);
+
+  private static readonly HashSet<string> MetadataElements = new(StringComparer.Ordinal) { "metadata", "title", "desc" };
 
   // SVGO walks the document recursively, and each level of JavaScript recursion takes a lot of .NET stack in
   // Jint. A stack overflow can't be caught and would close the app, so SVGO runs on a thread with a large stack

@@ -75,6 +75,9 @@
   <data name="SvgTooDeep" xml:space="preserve">
     <value>SVG that is nested too deeply is left untouched</value>
   </data>
+  <data name="SvgWouldLoseIds" xml:space="preserve">
+    <value>SVG whose ids other files may link to is left untouched, because optimizing it would remove some of them</value>
+  </data>
   <data name="AvifGrid" xml:space="preserve">
     <value>Tiled (grid) AVIF is left untouched</value>
   </data>

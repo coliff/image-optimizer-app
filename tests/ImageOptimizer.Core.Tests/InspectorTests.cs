@@ -385,4 +385,36 @@ public class InspectorTests
     Assert.Equal([Path.GetFullPath(a)], FileCollector.Collect([files.Directory], skipOnlineOnly: true));
     Assert.Equal([Path.GetFullPath(a)], FileCollector.Collect([a], skipOnlineOnly: true));
   }
+
+  [Theory]
+  [InlineData("<style>.a{fill:red}</style>", false)]
+  [InlineData("<style>/* a:b */ .a{fill:red;stroke:blue} @font-face{font-family:x} @keyframes k{from{opacity:0}to{opacity:1}}</style>", false)]
+  [InlineData("<style><![CDATA[.a{fill:red}@media (prefers-color-scheme:dark){.a{fill:#fff}}]]></style>", true)]
+  [InlineData("<style>.a{fill:red} .a:hover{fill:blue}</style>", true)]
+  [InlineData("<STYLE type=\"text/css\">@supports (fill:red){.a{fill:red}}</STYLE>", true)]
+  [InlineData("<text>@media{a:b}</text>", false)]
+  [InlineData("<style>.a{fill:red}</style><style media=\"(prefers-color-scheme: dark)\">.a{fill:#fff}</style>", true)]
+  public void Svg_style_rules_that_apply_only_some_of_the_time_are_found(string body, bool expected) =>
+      Assert.Equal(expected, SvgOptimizer.HasRulesThatCannotBeInlined($"<svg xmlns=\"http://www.w3.org/2000/svg\">{body}</svg>"));
+
+  [Fact]
+  public void Svg_ids_are_read_in_either_quotes() =>
+      Assert.Equal(["a", "b c"], SvgOptimizer.Ids("<svg><g id=\"a\"/><g\nid = 'b c'/><g data-id=\"x\"/><g grid=\"y\"/></svg>").Order());
+
+  [Fact]
+  public void Svg_ids_in_comments_and_metadata_do_not_count() =>
+      Assert.Empty(SvgOptimizer.Ids("""
+          <svg><!-- <g id="old"/> --><title id="t">T</title><desc id="d"/><metadata id="m"><rdf:RDF id="r"/></metadata>
+          <sodipodi:namedview id="base"/></svg>
+          """));
+
+  [Fact]
+  public void Svg_checks_stay_fast_on_unclosed_tags()
+  {
+    var svg = "<svg>" + string.Concat(Enumerable.Repeat("<style>/* <!-- ", 200_000));
+    var timer = System.Diagnostics.Stopwatch.StartNew();
+    Assert.False(SvgOptimizer.HasRulesThatCannotBeInlined(svg));
+    Assert.Empty(SvgOptimizer.Ids(svg));
+    Assert.True(timer.Elapsed < TimeSpan.FromSeconds(10), $"took {timer.Elapsed}");
+  }
 }
