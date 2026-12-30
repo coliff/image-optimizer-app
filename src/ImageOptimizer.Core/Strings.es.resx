@@ -69,6 +69,9 @@
   <data name="SvgTooDeep" xml:space="preserve">
     <value>Los SVG con un anidamiento demasiado profundo no se modifican</value>
   </data>
+  <data name="SvgWouldLoseIds" xml:space="preserve">
+    <value>Los SVG con id a los que otros archivos pueden enlazar no se modifican, porque optimizarlos eliminaría algunos</value>
+  </data>
   <data name="AvifGrid" xml:space="preserve">
     <value>Los AVIF en mosaico (cuadrícula) no se modifican</value>
   </data>

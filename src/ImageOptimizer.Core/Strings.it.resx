@@ -69,6 +69,9 @@
   <data name="SvgTooDeep" xml:space="preserve">
     <value>Gli SVG con un annidamento troppo profondo non vengono modificati</value>
   </data>
+  <data name="SvgWouldLoseIds" xml:space="preserve">
+    <value>Gli SVG con id a cui altri file possono collegarsi non vengono modificati, perché l'ottimizzazione ne rimuoverebbe alcuni</value>
+  </data>
   <data name="AvifGrid" xml:space="preserve">
     <value>Gli AVIF a riquadri (griglia) non vengono modificati</value>
   </data>

@@ -41,6 +41,7 @@ internal static class Strings
   public static string JpegDamaged => Get();
   public static string SvgNotUtf8 => Get();
   public static string SvgTooDeep => Get();
+  public static string SvgWouldLoseIds => Get();
   public static string AvifGrid => Get();
   public static string AvifUnsupportedType => Get();
   public static string AvifAuxiliaryImages => Get();

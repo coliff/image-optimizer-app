@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- SVG icon sprites keep their icons. Before, optimizing a sprite removed every symbol that nothing inside the file
+  itself used, which is all of them when web pages show them with `icons.svg#home`, so the icons disappeared. Hidden
+  layers and other parts with an id are kept the same way. An SVG that would still lose an id is left untouched.
+- SVGs with dark mode styles (`@media (prefers-color-scheme: dark)`) or hover styles keep working. Before, the other
+  styles were moved onto the shapes, where they beat the dark mode and hover styles, so a dark mode favicon stayed dark.
+
 ## v1.0.3 - 2026-12-20
 
 - JPEG, GIF and AVIF images no longer all fail when your Windows user name has letters outside the system's
