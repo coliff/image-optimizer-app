@@ -40,9 +40,23 @@ New-Item -ItemType Directory -Force -Path $licenses | Out-Null
 
 $headers = @{ 'User-Agent' = 'image-optimizer-build' }
 
+# GitHub's download servers sometimes answer with a brief 5xx (such as "503 Backend.max_conn reached"),
+# so each request gets a few tries before the build fails.
+function Invoke-WithRetry([scriptblock]$Request, [string]$Url) {
+  foreach ($attempt in 1..4) {
+    try {
+      return & $Request
+    } catch {
+      if ($attempt -eq 4) { throw }
+      Write-Warning "Attempt $attempt for $Url failed: $($_.Exception.Message). Retrying."
+      Start-Sleep -Seconds (5 * $attempt)
+    }
+  }
+}
+
 function Save-Url([string]$Url, [string]$OutFile) {
   Write-Information "Downloading $Url"
-  Invoke-WebRequest -Uri $Url -OutFile $OutFile -Headers $headers
+  Invoke-WithRetry { Invoke-WebRequest -Uri $Url -OutFile $OutFile -Headers $headers } $Url
   $hash = (Get-FileHash $OutFile -Algorithm SHA256).Hash
   Write-Information "  SHA256 $hash"
 }
@@ -50,7 +64,8 @@ function Save-Url([string]$Url, [string]$OutFile) {
 function Save-GitHubAsset([string]$Repo, [string]$Tag, [string]$Pattern, [string]$OutFile) {
   $apiHeaders = $headers.Clone()
   if ($env:GITHUB_TOKEN) { $apiHeaders['Authorization'] = "Bearer $env:GITHUB_TOKEN" }
-  $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/tags/$Tag" -Headers $apiHeaders
+  $releaseUrl = "https://api.github.com/repos/$Repo/releases/tags/$Tag"
+  $release = Invoke-WithRetry { Invoke-RestMethod -Uri $releaseUrl -Headers $apiHeaders } $releaseUrl
   $asset = $release.assets | Where-Object { $_.name -match $Pattern } | Select-Object -First 1
   if (-not $asset) {
     throw "No asset matching '$Pattern' in $Repo $Tag. Available: $($release.assets.name -join ', ')"
